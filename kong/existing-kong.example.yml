@@ -31,6 +31,7 @@ services:
           - /token-cost-presets
           - /official-models
           - /help-assistant/settings
+          - /antigravity/oauth-client
           - /update-packages
           - /native-update-packages
           - /update-sharing/settings

@@ -826,3 +826,11 @@ the pinned coturn/PostgreSQL images. No media relay ports need publishing for al
 The fixture uses five distinct account IDs, at most three allocations at a time and the unchanged 200-port
 pool / per-user quota 8, avoiding capacity or user-quota interference. Media billing regressions are run in
 `internal/mediarelay`; these tests do not simulate a full remote desktop/video session or production networking.
+
+### Antigravity 桌面 OAuth 配置
+
+将 Kong 公开路由加入 `/antigravity/oauth-client`，并保留请求路径。
+在管理后台的「官方账号池 → Antigravity 登录设置」中填写桌面应用的 OAuth 客户端 ID 和密钥。
+客户端启动和开始添加账号时会匿名读取这对值。清空两项并保存可停止分发。
+管理接口 `/admin/api/antigravity/oauth-client` 使用现有受保护的 Kong 路由及官方账号管理权限。
+配置保存在现有的 `chat_settings` 表中。
