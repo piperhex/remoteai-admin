@@ -14,14 +14,17 @@ import { fixtureDatabase, seedParity } from './seed-parity.mjs';
 // Fixed local fixtures: real HTTP/TCP, Go WebSockets, encryption and the production stream multiplexer.
 const base = 'http://127.0.0.1:28081';
 const MiB = 1024 * 1024;
+const streamLimit = 32;
+const dedicated = process.env.BULK_SMOKE_LEGACY !== '1';
 const sockets = [];
 const deviceId = randomUUID();
 const compiled = await build({ stdin: { contents: [
   "export { BulkCipher } from './shared/remote-chat/bulkCipher.ts';",
   "export { BulkTransport } from './shared/remote-chat/bulkTransport.ts';",
+  "export { setChatPolicy } from './shared/remote-chat/policy.ts';",
   "export { MappingStreamMux, STREAM_MANIFEST } from './shared/port-mapping/streamMux.ts';",
 ].join('\n'), resolveDir: path.resolve(process.env.REMOTEAI_SOURCE ?? fileURLToPath(new URL('../../../', import.meta.url))) }, bundle: true, platform: 'node', format: 'esm', write: false });
-const { BulkCipher, BulkTransport, MappingStreamMux, STREAM_MANIFEST } = await import(
+const { BulkCipher, BulkTransport, MappingStreamMux, STREAM_MANIFEST, setChatPolicy } = await import(
   `data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString('base64')}`);
 
 async function socket(path, authentication) {
@@ -41,13 +44,24 @@ async function pair(token) {
   const registration = await socket('/device-switch', { accessToken: token, deviceId,
     name: 'Local port stream fixture', platform: 'windows', appVersion: '2.0.0', capabilities: [] });
   await registration.next('authenticated');
-  const authentication = { accessToken: token, deviceId, transportVersion: 2, binaryRelay: true, fileBulkV1: true };
+  const authentication = { accessToken: token, deviceId, transportVersion: 2,
+    binaryRelay: true, fileBulkV1: true, fileConnectionV1: dedicated };
   const desktop = await socket('/device-chat', { ...authentication, role: 'desktop' });
   await desktop.next('registered');
   const mobile = await socket('/device-chat', { ...authentication, role: 'mobile', publicKey: 'ab'.repeat(32) });
+  const { body: { policy } } = await mobile.next('chat-policy');
+  assert.equal(policy.portMappingStreamLimit, streamLimit);
+  setChatPolicy(policy);
   const { body: paired } = await mobile.next('paired');
-  await desktop.next('peer-open');
-  return { desktop, mobile, paired };
+  const { body: host } = await desktop.next('peer-open');
+  if (!dedicated) return { desktop, mobile, paired };
+  const openChannel = async endpoint => {
+    const connection = await socket('/device-chat?channel=file', { type: 'file-relay-authenticate',
+      sessionId: paired.sessionId, ticket: endpoint.fileRelay.ticket });
+    await connection.next('file-relay-ready');
+    return connection;
+  };
+  return { desktop: await openChannel(host), mobile: await openChannel(paired), paired };
 }
 
 function link(pair, bytesPerSecond) {
@@ -99,6 +113,26 @@ function bridge(tcp, stream) {
   })();
   // Test cleanup can close sockets with a read or EOF acknowledgement still pending.
   void Promise.all([upload, download]).catch(() => { tcp.destroy(); stream.close(); });
+}
+
+async function verifyConfiguredStreams(pair) {
+  const connection = link(pair);
+  try {
+    const [sender, receiver] = connection.muxes;
+    const streams = Array.from({ length: streamLimit }, () => {
+      const id = randomUUID();
+      return [sender.open(id, () => {}), receiver.open(id, () => {})];
+    });
+    assert.throws(() => sender.open(randomUUID(), () => {}), /connection unavailable/);
+    for (const [i, [outbound, inbound]] of streams.entries()) {
+      const body = Buffer.from([i]);
+      await outbound.write(body);
+      assert.deepEqual(Buffer.from((await inbound.read()).data), body);
+    }
+    streams[0][0].close();
+    sender.open(randomUUID(), () => {});
+    console.log(`PASS ${streamLimit} open streams carried data, the next was rejected, and a released slot was reused`);
+  } finally { connection.close(); }
 }
 
 async function listen(server) {
@@ -159,7 +193,7 @@ const login = await request(base, 'POST', '/auth/login', {
 assert.equal(login.status, 201);
 const token = login.body.accessToken;
 const endpoint = '/admin/api/chat-settings';
-const initial = await request(base, 'GET', endpoint, { token });
+const initial = await request(base, 'GET', endpoint + '?view=configured', { token });
 assert.equal(initial.status, 200);
 const body = randomBytes(4 * MiB), hash = createHash('sha256').update(body).digest('hex');
 const origin = http.createServer((_request, response) => {
@@ -167,8 +201,10 @@ const origin = http.createServer((_request, response) => {
 });
 try {
   assert.equal((await request(base, 'PATCH', endpoint, { token, body: { ...initial.body,
+    portMappingStreamLimit: streamLimit, portMappingConnectionLimit: streamLimit,
     fileBulkEnabled: 1, relayMaxMbPerSecond: -1, relayMaxFramesPerSecond: -1 } })).status, 200);
   const port = await listen(origin), connection = await pair(token);
+  await verifyConfiguredStreams(connection);
   console.log(JSON.stringify({ label: 'direct HTTP', ...await download(port, hash) }));
   await mappedDownload(connection, { origin: port, hash, label: 'mapped HTTP, localhost relay' });
   await mappedDownload(connection, { origin: port, hash, label: 'four concurrent HTTP requests', concurrent: 4 });
