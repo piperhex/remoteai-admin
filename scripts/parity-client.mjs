@@ -29,7 +29,7 @@ const goOnlyChatFields = new Set([
 const goOnlyDeviceFields = new Set(['guiAccountId', 'guiProviderId']);
 const goOnlyChatDefaults = {
   loungeFileMaxMb: 300, loungeGroupImageMaxMb: 1, loungeDirectImageMaxMb: 1,
-  remoteCommandConcurrencyLimit: 5,
+  remoteCommandConcurrencyLimit: 5, portMappingConnectionLimit: 15, portMappingStreamLimit: 24,
 };
 
 function legacyChatField(value, field) {

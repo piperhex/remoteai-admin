@@ -20,7 +20,7 @@ async function login(role) {
 }
 
 const token = await login('admin');
-const initial = await request(base, 'GET', endpoint, { token });
+const initial = await request(base, 'GET', endpoint + '?view=configured', { token });
 assert.equal(initial.status, 200);
 
 function connect(path = '/device-chat') {
@@ -42,8 +42,8 @@ async function save(limit) {
   if (limit === undefined) delete policy.chatSessionLimit;
   const result = await request(base, 'PATCH', endpoint, { token, body: policy });
   assert.equal(result.status, 200);
-  assert.equal(result.body.chatSessionLimit, limit ?? 5);
-  assert.equal((await request(base, 'GET', endpoint, { token })).body.chatSessionLimit, limit ?? 5);
+  assert.equal(result.body.chatSessionLimit, limit ?? 10);
+  assert.equal((await request(base, 'GET', endpoint, { token })).body.chatSessionLimit, limit ?? 10);
   return result.body;
 }
 
@@ -72,11 +72,15 @@ async function verifyValidation() {
 }
 
 async function verifyLimits(desktop) {
+  const overrides = { ...initial.body, chatSessionLimit: 10, portMappingConnectionLimit: 40, portMappingStreamLimit: 48 };
+  assert.equal((await request(base, 'PATCH', endpoint, { token, body: overrides })).status, 200);
+  await desktop.wait(message => message.type === 'chat-policy' && message.policy.portMappingStreamLimit === 48
+    && message.policy.portMappingConnectionLimit === 40 && message.policy.chatSessionLimit === 10, 3000);
   const peers = [];
-  for (let index = 0; index < 5; index++) peers.push(await pair(desktop));
+  for (let index = 0; index < 10; index++) peers.push(await pair(desktop));
   await expectFull();
-  await save(7);
-  await desktop.wait(message => message.type === 'chat-policy' && message.policy.chatSessionLimit === 7, 1500);
+  await save(12);
+  await desktop.wait(message => message.type === 'chat-policy' && message.policy.chatSessionLimit === 12, 1500);
   peers.push(await pair(desktop));
   peers.push(await pair(desktop, 1));
   await expectFull();
@@ -112,7 +116,7 @@ try {
   const desktop = await chat('desktop');
   await desktop.next('registered');
   await verifyLimits(desktop);
-  console.log('PASS chat limits: default five, persistence, validation, live updates, mixed transports, '
+  console.log('PASS chat limits: default ten, persistence, validation, live updates, mixed transports, '
     + 'lowered limits, desktop/mobile resume and released slots');
 } finally {
   assert.equal((await request(base, 'PATCH', endpoint, { token, body: initial.body })).status, 200);

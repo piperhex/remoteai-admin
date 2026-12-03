@@ -9,7 +9,9 @@ func TestChatPolicyDefaultsForOlderSettings(t *testing.T) {
 	policy := defaultChatPolicy()
 	delete(policy, "titleSettings")
 	defaults := map[string]float64{
-		"chatSessionLimit":             5,
+		"chatSessionLimit":             10,
+		"portMappingConnectionLimit":   15,
+		"portMappingStreamLimit":       24,
 		"p2pNegotiationTimeoutSeconds": 45,
 		"p2pRetryIntervalSeconds":      10,
 		"p2pDisconnectGraceSeconds":    10,
@@ -84,8 +86,9 @@ func TestChatSessionLimitValidation(t *testing.T) {
 	}
 }
 
-func TestConnectionPolicyDurationsHaveNoProductUpperLimit(t *testing.T) {
-	for _, key := range []string{"p2pNegotiationTimeoutSeconds", "p2pRetryIntervalSeconds",
+func TestConnectionPolicyPositiveIntegerSettings(t *testing.T) {
+	for _, key := range []string{"portMappingConnectionLimit", "portMappingStreamLimit",
+		"p2pNegotiationTimeoutSeconds", "p2pRetryIntervalSeconds",
 		"p2pDisconnectGraceSeconds", "relayHeartbeatTimeoutSeconds"} {
 		policy := defaultChatPolicy()
 		delete(policy, "titleSettings")
@@ -102,5 +105,24 @@ func TestConnectionPolicyDurationsHaveNoProductUpperLimit(t *testing.T) {
 				t.Fatalf("accepted %s=%v", key, value)
 			}
 		}
+	}
+}
+
+func TestInheritedConnectionLimitsStayAbsentFromStorage(t *testing.T) {
+	input := defaultChatPolicy()
+	delete(input, "titleSettings")
+	input["chatSessionLimit"] = float64(5)
+	input["portMappingStreamLimit"] = float64(50)
+	delete(input, "portMappingConnectionLimit")
+	effective, err := parseChatPolicy(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configured := configuredChatPolicy(effective, input)
+	if _, ok := configured["portMappingConnectionLimit"]; ok || effective["portMappingConnectionLimit"] != float64(15) {
+		t.Fatal("inherited connection limit must stay absent from storage", configured, effective)
+	}
+	if configured["chatSessionLimit"] != float64(5) || configured["portMappingStreamLimit"] != float64(50) {
+		t.Fatal("explicit limits must be preserved", configured)
 	}
 }

@@ -44,10 +44,10 @@ func joinLimitPeer(t *testing.T, sessions *chatSessions, identity chatIdentity, 
 }
 
 func TestChatSessionLimitCountsMixedTransportsPerComputer(t *testing.T) {
-	for _, limit := range []int{5, 2, 8} {
+	for _, limit := range []int{10, 5, 2, 8} {
 		t.Run(fmt.Sprint(limit), func(t *testing.T) {
 			sessions := newChatSessions(nil)
-			if limit != 5 {
+			if limit != 10 {
 				sessions.setLimit(float64(limit))
 			}
 			identity := chatIdentity{owner: "owner", device: "pc", role: "desktop", expires: time.Now().Add(time.Minute)}

@@ -16,7 +16,7 @@ func TestRemoteCommandPolicyDefaultsAndBounds(t *testing.T) {
 	for _, value := range []float64{1, 5, 8, 32} {
 		policy["remoteCommandConcurrencyLimit"] = value
 		parsed, err = parseChatPolicy(policy)
-		if err != nil || parsed["remoteCommandConcurrencyLimit"] != value || parsed["chatSessionLimit"] != float64(5) {
+		if err != nil || parsed["remoteCommandConcurrencyLimit"] != value || parsed["chatSessionLimit"] != float64(10) {
 			t.Fatal("independent command setting did not survive parsing", parsed, err)
 		}
 	}

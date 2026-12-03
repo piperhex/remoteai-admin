@@ -8,6 +8,7 @@ import (
 	"github.com/piperhex/remoteai-admin/internal/readcache"
 	"gorm.io/gorm"
 	"log/slog"
+	"maps"
 	"math"
 	"regexp"
 	"sort"
@@ -142,7 +143,7 @@ type policyField struct {
 }
 
 // DefaultChatSessionLimit applies when older settings omit the per-computer connection limit.
-const DefaultChatSessionLimit = 5
+const DefaultChatSessionLimit = 10
 
 // Remote command limits bound processes and result buffers on the desktop host.
 const DefaultRemoteCommandConcurrencyLimit = 5
@@ -156,6 +157,8 @@ var policyFields = []policyField{
 	{Name: "loungeGroupImageMaxMb", Minimum: 1, Default: 1, Optional: true},
 	{Name: "loungeDirectImageMaxMb", Minimum: 1, Default: 1, Optional: true},
 	{Name: "chatSessionLimit", Minimum: 1, Default: DefaultChatSessionLimit, Optional: true},
+	{Name: "portMappingConnectionLimit", Minimum: 1, Default: 15, Optional: true},
+	{Name: "portMappingStreamLimit", Minimum: 1, Default: 24, Optional: true},
 	{Name: "remoteCommandConcurrencyLimit", Minimum: 1, Default: DefaultRemoteCommandConcurrencyLimit, Optional: true},
 	{Name: "p2pNegotiationTimeoutSeconds", Minimum: 1, Default: 45, Optional: true},
 	{Name: "p2pRetryIntervalSeconds", Minimum: 1, Default: 10, Optional: true},
@@ -236,22 +239,42 @@ func parseChatPolicy(record map[string]interface{}) (map[string]interface{}, err
 
 // ReadChatPolicy returns persisted limits in the same format used by the relay handshake.
 func ReadChatPolicy(db *gorm.DB) (map[string]interface{}, error) {
+	return readChatPolicy(db, false)
+}
+
+// Editors keep inherited limits absent so saving other fields never pins a fallback value.
+func configuredChatPolicy(policy, input map[string]interface{}) map[string]interface{} {
+	configured := maps.Clone(policy)
+	for _, key := range []string{"chatSessionLimit", "portMappingConnectionLimit", "portMappingStreamLimit"} {
+		if _, ok := input[key]; !ok {
+			delete(configured, key)
+		}
+	}
+	return configured
+}
+
+func readChatPolicy(db *gorm.DB, configured bool) (map[string]interface{}, error) {
 	var row chatSettings
 	err := db.First(&row, "id = ?", "current").Error
+	var policy map[string]interface{}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return defaultChatPolicy(), nil
-	}
-	if err != nil {
+		policy = defaultChatPolicy()
+	} else if err != nil {
+		return nil, err
+	} else if policy, err = parseChatPolicy(row.Policy); err != nil {
 		return nil, err
 	}
-	return parseChatPolicy(row.Policy)
+	if configured {
+		return configuredChatPolicy(policy, row.Policy), nil
+	}
+	return policy, nil
 }
 func (s *service) titleSettings(c *gin.Context) {
 	policy, err := CachedChatPolicy(s.deps)
 	platform.Respond(c, policy["titleSettings"], err)
 }
 func (s *service) chatPolicy(c *gin.Context) {
-	policy, err := ReadChatPolicy(s.deps.DB)
+	policy, err := readChatPolicy(s.deps.DB, c.Query("view") == "configured")
 	platform.Respond(c, policy, err)
 }
 func (s *service) updateChatPolicy(c *gin.Context) {
@@ -264,8 +287,9 @@ func (s *service) updateChatPolicy(c *gin.Context) {
 		platform.Fail(c, 400, "请在允许范围内填写完整的聊天设置。")
 		return
 	}
+	configured := configuredChatPolicy(policy, input)
 	err = s.deps.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Save(&chatSettings{Id: "current", Policy: policy}).Error; err != nil {
+		if err := tx.Save(&chatSettings{Id: "current", Policy: configured}).Error; err != nil {
 			return err
 		}
 		return audit(
@@ -275,7 +299,7 @@ func (s *service) updateChatPolicy(c *gin.Context) {
 				Action:     "chat-settings.update",
 				TargetType: "chat-settings",
 				TargetID:   "current",
-				Metadata:   policy,
+				Metadata:   configured,
 			},
 		)
 	})
@@ -289,6 +313,9 @@ func (s *service) updateChatPolicy(c *gin.Context) {
 	}
 	if err == nil && s.deps.ChatPolicyChanged != nil {
 		s.deps.ChatPolicyChanged()
+	}
+	if c.Query("view") == "configured" {
+		policy = configured
 	}
 	platform.Respond(c, policy, err)
 }

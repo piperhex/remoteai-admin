@@ -78,6 +78,48 @@ func TestChatPolicyCacheInvalidatedBeforeBroadcast(t *testing.T) {
 	}
 }
 
+func TestConnectionLimitEditorRoundTrip(t *testing.T) {
+	store, s := policyCacheFixture(t)
+	readEditor := func() map[string]interface{} {
+		c, response := settingsContext(t, nil)
+		c.Request.URL.RawQuery = "view=configured"
+		s.chatPolicy(c)
+		var result map[string]interface{}
+		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil {
+			t.Fatal(response.Body.String())
+		}
+		return result
+	}
+	save := func(policy map[string]interface{}) {
+		c, response := settingsContext(t, policy)
+		c.Request.URL.RawQuery = "view=configured"
+		s.updateChatPolicy(c)
+		if response.Code != 200 {
+			t.Fatal(response.Body.String())
+		}
+	}
+	editor := readEditor()
+	if _, ok := editor["portMappingStreamLimit"]; ok {
+		t.Fatal("new installations must inherit the stream limit")
+	}
+	editor["chatSessionLimit"], editor["portMappingStreamLimit"] = 5, 48
+	save(editor)
+	editor = readEditor()
+	if editor["chatSessionLimit"] != float64(5) || editor["portMappingStreamLimit"] != float64(48) {
+		t.Fatal("lost a configured limit", editor)
+	}
+	delete(editor, "portMappingStreamLimit")
+	save(editor)
+	if _, ok := readEditor()["portMappingStreamLimit"]; ok {
+		t.Fatal("cleared stream limit was materialized on reload")
+	}
+	policy, err := ReadChatPolicy(store.DB)
+	if err != nil || policy["chatSessionLimit"] != float64(5) ||
+		policy["portMappingConnectionLimit"] != float64(15) || policy["portMappingStreamLimit"] != float64(24) {
+		t.Fatal(policy, err)
+	}
+}
+
 func TestSharingPolicyCacheInvalidatedBySettingsWrite(t *testing.T) {
 	store, s := policyCacheFixture(t)
 	store.Queries.Count.Store(0)
