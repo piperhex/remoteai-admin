@@ -31,6 +31,7 @@ func catalog() permissionCatalog {
 	addUpdateSharingPermissions(&result)
 	addProviderMarketPermissions(&result)
 	addBrowserHomePermissions(&result)
+	addBrowserAgentPermissions(&result)
 	addBrowserExtensionsPermissions(&result)
 	addFileSharingPermissions(&result)
 	return result

@@ -110,7 +110,7 @@ func TestKongRouteAuthenticationBoundaries(t *testing.T) {
 		"/admin/api/browser-extensions", "/admin/api/browser-extensions/example/archive",
 		"/admin/api/file-sharing", "/admin/api/file-sharing/example/chunks/0",
 		"/admin/api/file-sharing/example/complete", "/admin/api/file-sharing/batch/delete",
-		"/admin/api/browser-home", "/admin/api/browser-home/archive", "/admin/api/antigravity/oauth-client"} {
+		"/admin/api/browser-agents", "/admin/api/browser-home", "/admin/api/browser-home/archive", "/admin/api/antigravity/oauth-client"} {
 		_, route := matchKongRoute(services, path)
 		if !hasKongAccountJWT(route) {
 			t.Errorf("%s must use the account JWT route with expiry verification", path)
@@ -121,7 +121,7 @@ func TestKongRouteAuthenticationBoundaries(t *testing.T) {
 		"/update-packages/assets/652496018", "/update-packages/v2.0.2/Remote.AI_2.0.2_windows-x64-setup.exe",
 		"/native-update-packages", "/native-update-packages/v2.2.1/RemoteAI-android-v2.2.1.apk",
 		"/native-update-packages/assets/652496019",
-		"/admin-assets/app.js", "/browser-home/current", "/browser-home/packages/example",
+		"/admin-assets/app.js", "/browser-agents", "/browser-home/current", "/browser-home/packages/example",
 		"/browser-home/site/example/index.html", "/browser-extensions", "/browser-extensions/example/archive",
 		"/shared-files/example"} {
 		service, route := matchKongRoute(services, path)

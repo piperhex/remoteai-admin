@@ -19,6 +19,7 @@ var apiPrefixes = []string{
 	"/admin/api",
 	"/announcements",
 	"/browser-home",
+	"/browser-agents",
 	"/notifications",
 	"/faqs",
 	"/currency-rates",

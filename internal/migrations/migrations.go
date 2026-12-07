@@ -110,6 +110,9 @@ var deviceIPSchema string
 //go:embed 035_file_sharing.sql
 var fileSharingSchema string
 
+//go:embed 036_browser_agents.sql
+var browserAgentsSchema string
+
 // InitializeEmpty never changes existing tables, constraints, indexes, or customer data.
 // Existing deployments continue to apply the versioned sql migrations.
 func InitializeEmpty(db *gorm.DB) error {
@@ -225,6 +228,9 @@ func InitializeEmpty(db *gorm.DB) error {
 		if err := tx.Exec(deviceIPSchema).Error; err != nil {
 			return err
 		}
-		return tx.Exec(fileSharingSchema).Error
+		if err := tx.Exec(fileSharingSchema).Error; err != nil {
+			return err
+		}
+		return tx.Exec(browserAgentsSchema).Error
 	})
 }
