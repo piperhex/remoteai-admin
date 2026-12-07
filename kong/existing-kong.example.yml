@@ -53,6 +53,7 @@ services:
       - name: codex-switch-protected
         paths:
           - /sync
+          - /browser-profiles
           - /lounge/ticket
           - /official-usage
           - /update-sharing/reports
