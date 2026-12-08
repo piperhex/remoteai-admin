@@ -6,10 +6,12 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/piperhex/remoteai-admin/internal/browserdata"
+	"gorm.io/gorm"
 )
 
 type memoryBrowserData struct {
@@ -41,7 +43,7 @@ func (m *memoryBrowserData) Exchange(_ context.Context, owner string, edit *brow
 
 func browserDataDocument() *browserdata.Document {
 	return &browserdata.Document{Entries: []browserdata.Entry{
-		{ID: "guide", Kind: "visit", At: 1234, Title: "Guide", URL: "https://example.test/guide"},
+		{ID: "guide", Kind: "visit", At: time.Now().UnixMilli(), Title: "Guide", URL: "https://example.test/guide"},
 	}}
 }
 
@@ -98,17 +100,18 @@ func TestBrowserDataRejectInvalidAndStorageErrors(t *testing.T) {
 	}
 }
 
-func TestBrowserDataPostgresPersistence(t *testing.T) {
-	db := policyDB(t)
-	schema, err := os.ReadFile("../migrations/031_browser_data.sql")
+func applyBrowserDataMigration(t *testing.T, db *gorm.DB, bootstrap, migration string) {
+	t.Helper()
+	schema, err := os.ReadFile("../migrations/" + bootstrap)
 	if err != nil {
 		t.Fatal(err)
 	}
-	upgrade, err := os.ReadFile("../../sql/20261113-browser-data.sql")
+	upgrade, err := os.ReadFile("../../sql/" + migration)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(string(upgrade), "BEGIN;", ""), "COMMIT;", "")) != strings.TrimSpace(string(schema)) {
+	body := strings.NewReplacer("BEGIN;", "", "COMMIT;", "").Replace(string(upgrade))
+	if strings.TrimSpace(body) != strings.TrimSpace(string(schema)) {
 		t.Fatal("bootstrap and upgrade differ")
 	}
 	for range 2 {
@@ -116,15 +119,53 @@ func TestBrowserDataPostgresPersistence(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestBrowserDataPostgresPersistence(t *testing.T) {
+	db := policyDB(t)
+	applyBrowserDataMigration(t, db, "031_browser_data.sql", "20261113-browser-data.sql")
+	applyBrowserDataMigration(t, db, "038_browser_history_retention.sql", "20261208-browser-history-retention.sql")
 	owner := policyUser(t, db)
 	store := browserdata.Postgres{DB: db}
-	doc, accepted, err := store.Exchange(context.Background(), owner, browserDataDocument())
-	if err != nil || !accepted || doc.Revision != 1 {
+	input := browserDataDocument()
+	old := browserdata.Entry{ID: "old", Kind: "visit", URL: "https://example.test/old", At: 1}
+	input.Entries = append(input.Entries, old)
+	doc, accepted, err := store.Exchange(context.Background(), owner, input)
+	if err != nil || !accepted || doc.Revision != 1 || len(doc.Entries) != 1 {
 		t.Fatal(doc, accepted, err)
 	}
 	fresh := browserdata.Postgres{DB: db}
 	doc, accepted, err = fresh.Exchange(context.Background(), owner, browserDataDocument())
 	if err != nil || accepted || len(doc.Entries) != 1 {
 		t.Fatal(doc, accepted, err)
+	}
+}
+
+func TestBrowserDataExpiresLegacyAccounts(t *testing.T) {
+	db := policyDB(t)
+	applyBrowserDataMigration(t, db, "031_browser_data.sql", "20261113-browser-data.sql")
+	active, offline := policyUser(t, db), policyUser(t, db)
+	for _, owner := range []string{active, offline} {
+		err := db.Exec(`INSERT INTO browser_data (owner_id, revision, entries) VALUES (?, 1,
+			'[{"id":"old","kind":"visit","at":1,"url":"https://example.test/old","title":""}]')`, owner).Error
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	applyBrowserDataMigration(t, db, "038_browser_history_retention.sql", "20261208-browser-history-retention.sql")
+	store := browserdata.Postgres{DB: db}
+	// A stale write must receive the pruned document even before the first background sweep.
+	doc, accepted, err := store.Exchange(context.Background(), active, browserDataDocument())
+	if err != nil || accepted || doc.Revision != 2 || len(doc.Entries) != 0 {
+		t.Fatal(doc, accepted, err)
+	}
+	if err := store.PruneExpired(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var pruned int
+	err = db.Raw(`SELECT count(*) FROM browser_data WHERE revision = 2 AND entries = '[]'::jsonb
+		AND history_expires_at IS NULL`).Scan(&pruned).Error
+	if err != nil || pruned != 2 {
+		t.Fatal("expected both expired documents to be pruned on disk", pruned, err)
 	}
 }

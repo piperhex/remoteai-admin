@@ -3,6 +3,7 @@ package browserdata
 import (
 	"context"
 	"errors"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -14,9 +15,10 @@ type Repository interface {
 
 type Postgres struct{ DB *gorm.DB }
 type record struct {
-	Owner    string  `gorm:"column:owner_id;primaryKey"`
-	Revision int64   `gorm:"column:revision"`
-	Entries  []Entry `gorm:"column:entries;serializer:json"`
+	Owner            string  `gorm:"column:owner_id;primaryKey"`
+	Revision         int64   `gorm:"column:revision"`
+	Entries          []Entry `gorm:"column:entries;serializer:json"`
+	HistoryExpiresAt *int64  `gorm:"column:history_expires_at"`
 }
 
 func (record) TableName() string { return "browser_data" }
@@ -37,13 +39,20 @@ func (p Postgres) Exchange(ctx context.Context, owner string, edit *Document) (D
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		if edit != nil && edit.Revision == row.Revision {
-			row.Revision++
+		now := time.Now().UnixMilli()
+		accepted = edit != nil && edit.Revision == row.Revision
+		if accepted {
 			row.Entries = edit.Entries
+		}
+		due := row.HistoryExpiresAt != nil && *row.HistoryExpiresAt <= now
+		changed := row.retainHistory(now)
+		if accepted || changed {
+			row.Revision++
+		}
+		if accepted || changed || due {
 			if err := tx.Save(&row).Error; err != nil {
 				return err
 			}
-			accepted = true
 		}
 		result = Document{Revision: row.Revision, Entries: row.Entries}
 		return nil

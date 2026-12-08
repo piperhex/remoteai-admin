@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/piperhex/remoteai-admin/internal/accounts"
+	"github.com/piperhex/remoteai-admin/internal/browserdata"
 	"github.com/piperhex/remoteai-admin/internal/identity"
 	"github.com/piperhex/remoteai-admin/internal/migrations"
 	"github.com/piperhex/remoteai-admin/internal/platform"
@@ -59,6 +60,8 @@ func run() error {
 	}()
 	stopModels := accounts.StartModelCatalogRefresh(deps)
 	defer stopModels()
+	stopHistory := browserdata.StartHistoryCleanup(deps.DB)
+	defer stopHistory()
 	stopQuota := turnquota.Start(deps)
 	defer stopQuota()
 	return serve(config, server.Handler(router))
