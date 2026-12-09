@@ -101,6 +101,8 @@ func TestKongRouteAuthenticationBoundaries(t *testing.T) {
 	for _, path := range []string{"/admin/api/lounge/users/example", "/admin/api/lounge/presence", "/lounge/ticket",
 		"/browser-profiles", "/sync/accounts", "/sync/ssh-profiles", "/sync/ssh-profiles/import",
 		"/sync/ssh-profiles/example/credentials",
+		"/api/mailbox/providers", "/api/mailbox/accounts", "/api/mailbox/accounts/example/messages",
+		"/api/mailbox/accounts/example/send", "/api/mailbox/oauth/start", "/api/mailbox/oauth/finish",
 		"/admin/api/chat-settings/turn-relay", "/admin/api/chat-settings/turn-relay/retry",
 		"/sync/ssh-profiles/example", "/admin/api/users", "/devices", "/official-usage",
 		"/devices/00000000-0000-4000-8000-000000000000/screen-power",
@@ -123,7 +125,7 @@ func TestKongRouteAuthenticationBoundaries(t *testing.T) {
 		"/native-update-packages/assets/652496019",
 		"/admin-assets/app.js", "/browser-agents", "/browser-home/current", "/browser-home/packages/example",
 		"/browser-home/site/example/index.html", "/browser-extensions", "/browser-extensions/example/archive",
-		"/shared-files/example"} {
+		"/shared-files/example", "/api/mailbox/oauth/callback"} {
 		service, route := matchKongRoute(services, path)
 		if service.URL != kongGoUpstream || stripsKongPath(route) || len(route.Plugins) != 0 {
 			t.Errorf("%s must reach Go unchanged without the account JWT plugin", path)

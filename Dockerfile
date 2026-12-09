@@ -5,6 +5,7 @@ RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts --no-audit --no
 COPY internal/devices/remote_command_messages.go ./internal/devices/remote_command_messages.go
 COPY internal/browserhome/messages.go ./internal/browserhome/messages.go
 COPY internal/browserextensions/messages.go ./internal/browserextensions/messages.go
+COPY internal/mailbox/callback_copy.go ./internal/mailbox/callback_copy.go
 RUN npm run check:i18n
 
 FROM node:22-alpine AS ui
@@ -30,7 +31,7 @@ FROM build AS verify
 RUN apk add --no-cache gcc musl-dev redis
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     redis-server --bind 127.0.0.1 --port 16389 --save '' --appendonly no --daemonize yes && \
-    TELEMETRY_TEST_REDIS=127.0.0.1:16389 UPDATE_PEER_TEST_REDIS=127.0.0.1:16389 \
+    TELEMETRY_TEST_REDIS=127.0.0.1:16389 UPDATE_PEER_TEST_REDIS=127.0.0.1:16389 MAILBOX_TEST_REDIS=127.0.0.1:16389 \
     CGO_ENABLED=1 go test -race ./... && go vet ./...
 
 FROM scratch AS runtime

@@ -13,6 +13,7 @@ import (
 	"github.com/piperhex/remoteai-admin/internal/devices"
 	"github.com/piperhex/remoteai-admin/internal/filesharing"
 	"github.com/piperhex/remoteai-admin/internal/identity"
+	"github.com/piperhex/remoteai-admin/internal/mailbox"
 	"github.com/piperhex/remoteai-admin/internal/platform"
 	"github.com/piperhex/remoteai-admin/internal/providermarket"
 	"github.com/piperhex/remoteai-admin/internal/sshprofiles"
@@ -39,7 +40,7 @@ func New(deps *platform.Dependencies) (*gin.Engine, *devices.Runtime, error) {
 	router.Use(contract.Middleware(deps))
 	registrations := []func(*gin.Engine, *platform.Dependencies) error{
 		identity.Register, accounts.Register, content.Register, sshprofiles.Register, providermarket.Register,
-		browserhome.Register, browserextensions.Register, filesharing.Register,
+		browserhome.Register, browserextensions.Register, filesharing.Register, mailbox.Register,
 	}
 	for _, register := range registrations {
 		if err := register(router, deps); err != nil {

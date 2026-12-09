@@ -33,4 +33,6 @@ jobs:
           done
           export FILE_SHARING_TEST_POSTGRES=postgres://sharing:sharing-fixture@127.0.0.1:15482/sharing_test?sslmode=disable
           export TELEMETRY_TEST_REDIS=127.0.0.1:16389 UPDATE_PEER_TEST_REDIS=127.0.0.1:16389
+          export MAILBOX_TEST_REDIS=127.0.0.1:16389
           go test -race ./...
+          MAILBOX_TEST_POSTGRES="$FILE_SHARING_TEST_POSTGRES" go test -tags integration -race ./internal/mailbox

@@ -834,3 +834,22 @@ pool / per-user quota 8, avoiding capacity or user-quota interference. Media bil
 客户端启动和开始添加账号时会匿名读取这对值。清空两项并保存可停止分发。
 管理接口 `/admin/api/antigravity/oauth-client` 使用现有受保护的 Kong 路由及官方账号管理权限。
 配置保存在现有的 `chat_settings` 表中。
+
+### 发现页邮箱
+
+1. 对已有数据库执行 `sql/20261209-mailbox-accounts.sql`。为 `MAILBOX_ENCRYPTION_KEY` 生成独立的
+   32 字节随机密钥，并以 Base64 编码写入服务端环境。所有副本须保持一致。将密钥与数据库备份分开保管。
+2. 在网关保留 `/api/mailbox` 路径并要求 Remote AI JWT 登录。公开的精确回调路径为
+   `/api/mailbox/oauth/callback`，参见 `kong/existing-kong.example.yml`。访问日志应省略回调查询参数。
+3. 允许服务端访问预设邮箱服务商的 IMAP 993、SMTP 465 或 587，以及 OAuth 提供商的 HTTPS 443。
+   QQ、网易 163/126 使用客户端授权码；iCloud 使用 App 专用密码。用户需先在服务商处启用第三方访问。
+4. Gmail 与 Outlook 可独立启用。先在提供商处注册 **Web 应用**，将同一个公开 HTTPS 回调地址登记在提供商
+   和 `MAILBOX_OAUTH_REDIRECT_URI` 中。设置相应的 `MAILBOX_GMAIL_CLIENT_ID`、`MAILBOX_GMAIL_CLIENT_SECRET`
+   或 `MAILBOX_OUTLOOK_CLIENT_ID`、`MAILBOX_OUTLOOK_CLIENT_SECRET`。配置完整后，该服务商才会显示在添加邮箱页。
+5. Gmail 需要 `https://mail.google.com/` 和离线授权，公开分发需按 Google 对受限权限的要求完成审核。
+   Outlook 应用支持个人与组织账号，申请委托权限 `IMAP.AccessAsUser.All`、`SMTP.Send` 及 `offline_access`。
+   Microsoft 365 的邮箱还需允许 IMAP 和 SMTP AUTH。[Google IMAP 授权](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol)
+   · [Microsoft 邮箱授权](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth/)
+
+邮箱凭据加密保存在 PostgreSQL，临时授权信息加密保存在 Redis，十分钟后失效。用户从发现页移除邮箱即可删除服务端
+保存的凭据，也可以在提供商的安全设置中撤销对该应用的授权。收件箱和邮件正文按需从提供商读取。

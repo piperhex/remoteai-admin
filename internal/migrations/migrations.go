@@ -119,6 +119,9 @@ var browserProfileEnvironmentsSchema string
 //go:embed 038_browser_history_retention.sql
 var browserHistoryRetentionSchema string
 
+//go:embed 039_mailbox_accounts.sql
+var mailboxAccountsSchema string
+
 // InitializeEmpty never changes existing tables, constraints, indexes, or customer data.
 // Existing deployments continue to apply the versioned sql migrations.
 func InitializeEmpty(db *gorm.DB) error {
@@ -243,6 +246,9 @@ func InitializeEmpty(db *gorm.DB) error {
 		if err := tx.Exec(browserProfileEnvironmentsSchema).Error; err != nil {
 			return err
 		}
-		return tx.Exec(browserHistoryRetentionSchema).Error
+		if err := tx.Exec(browserHistoryRetentionSchema).Error; err != nil {
+			return err
+		}
+		return tx.Exec(mailboxAccountsSchema).Error
 	})
 }

@@ -19,6 +19,7 @@ services:
       - name: codex-switch-public
         paths:
           - /auth
+          - /api/mailbox/oauth/callback
           - /admin
           - /feedback
           - /announcements
@@ -53,6 +54,7 @@ services:
       - name: codex-switch-protected
         paths:
           - /sync
+          - /api/mailbox
           - /browser-profiles
           - /lounge/ticket
           - /official-usage

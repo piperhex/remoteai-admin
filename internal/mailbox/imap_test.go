@@ -1,0 +1,123 @@
+package mailbox
+
+import (
+	"bytes"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"mime"
+	"net"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/emersion/go-imap"
+	"github.com/emersion/go-imap/backend/memory"
+	"github.com/emersion/go-imap/client"
+	"github.com/emersion/go-imap/server"
+)
+
+func testIMAP(t *testing.T) *client.Client {
+	t.Helper()
+	keys := httptest.NewTLSServer(nil)
+	defer keys.Close()
+	pool := x509.NewCertPool()
+	pool.AddCert(keys.Certificate())
+	listener, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: keys.TLS.Certificates})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := server.New(memory.New())
+	go srv.Serve(listener)
+	t.Cleanup(func() { srv.Close() })
+	tlsConn, err := tls.DialWithDialer(&net.Dialer{Timeout: time.Second * 5}, "tcp", listener.Addr().String(),
+		&tls.Config{RootCAs: pool, ServerName: "example.com", MinVersion: tls.VersionTLS12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { tlsConn.Close() })
+	c, err := client.New(tlsConn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Timeout = time.Second * 5
+	if err = authenticateIMAP(c, providers["qq"], "username", "incorrect"); err == nil {
+		t.Fatal("bad credentials accepted")
+	}
+	if err = authenticateIMAP(c, providers["qq"], "username", "password"); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestIMAPFoldersPaginationAndRead(t *testing.T) {
+	c := testIMAP(t)
+	for i := 0; i < int(pageSize)+1; i++ {
+		message := "From: " + mime.BEncoding.Encode("UTF-8", "项目组") + " <sender@example.com>\r\n" +
+			"Reply-To: team@example.com\r\nMessage-ID: <thread" + strconv.Itoa(i) + "@example.test>\r\n" +
+			"Subject: message " + strconv.Itoa(i) + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n你好"
+		if err := c.Append("INBOX", nil, time.Now(), strings.NewReader(message)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	folders, err := listFolders(c)
+	if err != nil || len(folders) != 1 || folders[0].ID != "INBOX" {
+		t.Fatal(folders, err)
+	}
+	first, err := listMessages(c, "INBOX", "")
+	if err != nil || len(first.Messages) != int(pageSize) || first.Next == "" {
+		t.Fatal(first, err)
+	}
+	latest := first.Messages[0]
+	if latest.Subject != "message 30" || !latest.Unread || latest.From != "项目组 <sender@example.com>" {
+		t.Fatal(latest)
+	}
+	next, err := listMessages(c, "INBOX", first.Next)
+	if err != nil || len(next.Messages) != 2 || next.Next != "" || next.Messages[0].Subject != "message 0" {
+		t.Fatal(next, err)
+	}
+	d, err := readMessage(c, "INBOX", latest.ID)
+	if d.InternetMessageID != "<thread30@example.test>" {
+		t.Fatal("original message id unavailable", d.InternetMessageID)
+	}
+	if err != nil || d.Body != "你好" || d.Truncated || d.Unread || d.ReplyTo != "team@example.com" {
+		t.Fatal(d, err)
+	}
+	first, err = listMessages(c, "INBOX", "")
+	if err != nil || first.Messages[0].Unread {
+		t.Fatal("message remained unread", err)
+	}
+	if _, err = readMessage(c, "INBOX", "99.6"); err == nil {
+		t.Fatal("stale UIDVALIDITY was accepted")
+	}
+}
+
+func TestTextPartUsesDisplayContent(t *testing.T) {
+	text := &imap.BodyStructure{
+		MIMEType: "text", MIMESubType: "plain", Encoding: "base64", Params: map[string]string{"charset": "GB18030"},
+	}
+	root := &imap.BodyStructure{MIMEType: "multipart", Parts: []*imap.BodyStructure{
+		{MIMEType: "text", MIMESubType: "html"}, {MIMEType: "text", MIMESubType: "plain", Disposition: "attachment"}, text,
+	}}
+	selected := bodyPart(root)
+	if selected.part != text || len(selected.path) != 1 || selected.path[0] != 3 {
+		t.Fatal(selected)
+	}
+	encoded := base64.StdEncoding.EncodeToString([]byte{0xc4, 0xe3, 0xba, 0xc3})
+	body, truncated, err := decodePart(strings.NewReader(encoded), text)
+	if err != nil || body != "你好" || truncated {
+		t.Fatal(body, truncated, err)
+	}
+	source := "<head><style>hidden</style></head><p>Hello &amp; welcome</p><script>hidden</script><img src='/remote'>"
+	body, truncated, err = decodePart(strings.NewReader(source), root.Parts[0])
+	if err != nil || truncated || strings.TrimSpace(body) != "Hello & welcome" {
+		t.Fatal(body, truncated, err)
+	}
+	body, truncated, err = decodePart(bytes.NewReader(bytes.Repeat([]byte("x"), maxBodyBytes+10)),
+		&imap.BodyStructure{MIMEType: "text", MIMESubType: "plain"})
+	if err != nil || len(body) != maxBodyBytes || !truncated {
+		t.Fatal(len(body), truncated, err)
+	}
+}
