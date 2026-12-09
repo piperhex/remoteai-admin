@@ -1,6 +1,7 @@
 package mailbox
 
 import (
+	_ "embed"
 	"encoding/base64"
 	"html/template"
 	"net/http"
@@ -55,14 +56,10 @@ func (s *service) startOAuth(c *gin.Context) {
 	platform.Respond(c, gin.H{"id": flow.ID, "url": opts.consentURL(flow, state)}, err)
 }
 
-var callbackPage = template.Must(template.New("consent").Parse(`<!doctype html>
-<html lang="{{.Language}}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{.Copy.Title}}</title><style>
-:root { color-scheme:light dark; font:100%/1.6 system-ui,sans-serif }
-main { max-width:30rem; margin:12vh auto; padding:1.5rem }
-h1 { font-size:1.45rem } code { display:block; font-size:1.4rem; letter-spacing:.12em; user-select:all }
-</style><main><h1>{{.Copy.Title}}</h1>{{if .Code}}<p>{{.Copy.Instructions}}</p><code>{{.Code}}</code>
-{{else}}<p>{{.Copy.Failure}}</p>{{end}}</main></html>`))
+//go:embed callback.html
+var callbackHTML string
+
+var callbackPage = template.Must(template.New("consent").Parse(callbackHTML))
 
 var callbackLanguages = language.NewMatcher([]language.Tag{
 	language.English, language.SimplifiedChinese, language.Russian, language.Japanese,

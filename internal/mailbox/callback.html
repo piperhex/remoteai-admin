@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="{{.Language}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Copy.Title}}</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font: 100%/1.6 system-ui, sans-serif;
+      --canvas: #f2f5f2;
+      --paper: #fff;
+      --ink: #192e29;
+      --secondary: #49615a;
+      --edge: #d4e0d9;
+      --accent: #175e4d;
+      --wash: #edf5ef;
+      --warning: #89502e;
+      --warning-wash: #f9eee5;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #121b18;
+        --paper: #1a2521;
+        --ink: #ecf3ed;
+        --secondary: #b5c7bc;
+        --edge: #37483e;
+        --accent: #a1dbba;
+        --wash: #233b30;
+        --warning: #efbe98;
+        --warning-wash: #3b2d25;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      min-height: 100svh;
+      display: grid;
+      place-items: center;
+      background: var(--canvas);
+      color: var(--ink);
+      padding: 1rem;
+    }
+    main {
+      inline-size: min(100%, 27rem);
+      min-inline-size: 0;
+      padding: clamp(1.25rem, 5vw, 2.25rem);
+      border: 1px solid var(--edge);
+      border-radius: 1.25rem;
+      background: var(--paper);
+      box-shadow: 0 .5rem 2.5rem #0b26130c;
+    }
+    .mark {
+      display: grid;
+      place-items: center;
+      inline-size: 3rem;
+      block-size: 3rem;
+      border-radius: .875rem;
+      background: var(--wash);
+      color: var(--accent);
+    }
+    .mark.warning { background: var(--warning-wash); color: var(--warning); }
+    h1 { margin: 1.25rem 0 .5rem; font-size: 1.4rem; line-height: 1.4; }
+    p { margin: 0; color: var(--secondary); }
+    code {
+      display: block;
+      margin-top: 1.5rem;
+      padding: 1rem .5rem;
+      border: 1px dashed var(--edge);
+      border-radius: .75rem;
+      background: var(--wash);
+      color: var(--accent);
+      font: 600 clamp(1rem, 4.8vw, 1.625rem)/1.4 ui-monospace, monospace;
+      letter-spacing: .07em;
+      text-align: center;
+      overflow-wrap: anywhere;
+      user-select: all;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <span class="mark{{if not .Code}} warning{{end}}" aria-hidden="true">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+           stroke-linecap="round" stroke-linejoin="round">
+        {{if .Code}}
+        <rect x="2.5" y="4.5" width="19" height="15" rx="3"/>
+        <path d="m3.5 6 7.1 5.6a2.3 2.3 0 0 0 2.8 0L20.5 6"/>
+        {{else}}
+        <circle cx="12" cy="12" r="9"/>
+        <path d="M12 7v6m0 3h.01"/>
+        {{end}}
+      </svg>
+    </span>
+    <h1>{{.Copy.Title}}</h1>
+    {{if .Code}}<p>{{.Copy.Instructions}}</p><code>{{.Code}}</code>
+    {{else}}<p>{{.Copy.Failure}}</p>{{end}}
+  </main>
+</body>
+</html>
