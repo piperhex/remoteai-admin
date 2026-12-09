@@ -38,8 +38,9 @@ func (s *service) lookup(ctx context.Context, owner, id string) (account, error)
 	return row, err
 }
 
-func (s *service) saveAccount(ctx context.Context, owner, provider, email, secret string) (account, error) {
-	email, err := cleanEmail(email)
+func (s *service) saveAccount(ctx context.Context, requested account, credential mailCredential) (account, error) {
+	owner, provider := requested.OwnerID, requested.Provider
+	email, err := accountEmail(provider, requested.Email)
 	if err != nil {
 		return account{}, err
 	}
@@ -62,7 +63,7 @@ func (s *service) saveAccount(ctx context.Context, owner, provider, email, secre
 		} else if err != nil {
 			return err
 		}
-		row.EncryptedSecret, err = s.sealSecret(secret, row.secretContext())
+		row.EncryptedSecret, err = s.sealCredential(row, credential)
 		if err != nil {
 			return err
 		}
@@ -92,13 +93,13 @@ func (s *service) replaceSecret(ctx context.Context, a account, oldSecret, newSe
 	return result.Error
 }
 
-func (s *service) accessSecret(ctx context.Context, a account) (string, error) {
-	secret, err := s.openSecret(a.EncryptedSecret, a.secretContext())
+func (s *service) accessCredential(ctx context.Context, a account) (mailCredential, error) {
+	credential, err := s.openCredential(a)
 	if err != nil {
-		return "", err
+		return mailCredential{}, err
 	}
-	if providers[a.Provider].oauth {
-		return s.oauthAccessToken(ctx, a, secret)
+	if credential.method == oauth {
+		credential.secret, err = s.oauthAccessToken(ctx, a, credential.secret)
 	}
-	return secret, nil
+	return credential, err
 }

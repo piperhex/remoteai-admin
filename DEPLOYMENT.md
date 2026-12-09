@@ -841,15 +841,25 @@ pool / per-user quota 8, avoiding capacity or user-quota interference. Media bil
    32 字节随机密钥，并以 Base64 编码写入服务端环境。所有副本须保持一致。将密钥与数据库备份分开保管。
 2. 在网关保留 `/api/mailbox` 路径并要求 Remote AI JWT 登录。公开的精确回调路径为
    `/api/mailbox/oauth/callback`，参见 `kong/existing-kong.example.yml`。访问日志应省略回调查询参数。
-3. 允许服务端访问预设邮箱服务商的 IMAP 993、SMTP 465 或 587，以及 OAuth 提供商的 HTTPS 443。
+3. 允许服务端访问邮箱服务商的 IMAP 993 或 143、SMTP 465 或 587，以及 OAuth 提供商的 HTTPS 443。
    QQ、网易 163/126 使用客户端授权码；iCloud 使用 App 专用密码。用户需先在服务商处启用第三方访问。
-4. Gmail 与 Outlook 可独立启用。先在提供商处注册 **Web 应用**，将同一个公开 HTTPS 回调地址登记在提供商
-   和 `MAILBOX_OAUTH_REDIRECT_URI` 中。设置相应的 `MAILBOX_GMAIL_CLIENT_ID`、`MAILBOX_GMAIL_CLIENT_SECRET`
-   或 `MAILBOX_OUTLOOK_CLIENT_ID`、`MAILBOX_OUTLOOK_CLIENT_SECRET`。配置完整后，该服务商才会显示在添加邮箱页。
-5. Gmail 需要 `https://mail.google.com/` 和离线授权，公开分发需按 Google 对受限权限的要求完成审核。
+4. Gmail 和 Outlook 的 OAuth 登录可分别启用。在提供商处注册 **Web 应用**，将同一个公开 HTTPS 回调地址登记在提供商和
+   **管理后台 → 邮件设置 → 邮箱登录设置** 中。回调路径必须是 `/api/mailbox/oauth/callback`。有邮箱服务管理权限的管理员
+   可填写相应的客户端 ID 和密钥并保存。密钥不回显。保留原 ID 且留空密钥可保留现有密钥，输入新密钥可替换，
+   同时清空一组 ID 和密钥可停用该登录方式。
+   首次后台保存前，系统读取 `MAILBOX_OAUTH_REDIRECT_URI`、`MAILBOX_GMAIL_CLIENT_ID`、`MAILBOX_GMAIL_CLIENT_SECRET`、
+   `MAILBOX_OUTLOOK_CLIENT_ID` 和 `MAILBOX_OUTLOOK_CLIENT_SECRET`。保存后以加密的数据库配置为准，更新可即时生效。
+   更换 OAuth 应用的客户端 ID 后，使用原应用授权的用户需要重新连接邮箱。
+5. Gmail 的 OAuth 登录需要 `https://mail.google.com/` 和离线授权，公开分发需按 Google 对受限权限的要求完成审核。
    Outlook 应用支持个人与组织账号，申请委托权限 `IMAP.AccessAsUser.All`、`SMTP.Send` 及 `offline_access`。
    Microsoft 365 的邮箱还需允许 IMAP 和 SMTP AUTH。[Google IMAP 授权](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol)
    · [Microsoft 邮箱授权](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth/)
+6. 配置邮箱加密密钥后，支持新登录方式的客户端也可使用 16 位 Google 应用专用密码连接 Gmail。用户需在 Google
+   账号开启两步验证并生成应用专用密码。组织策略、高级保护或仅使用安全密钥的两步验证可能限制此选项。更改 Google
+   账号密码后需重新生成应用专用密码，并在发现页重新连接。[Google 应用专用密码说明](https://support.google.com/accounts/answer/185833)
+7. “其他邮箱”适用于支持使用邮箱地址和同一组凭据登录 IMAP 与 SMTP 的公网邮箱。用户填写服务商提供的收件和发件域名，
+   以及相应端口。IMAP 993 和 SMTP 465 使用隐式 TLS，IMAP 143 和 SMTP 587 强制升级 TLS。服务器须提供与所填域名匹配的有效
+   证书。服务端在保存前分别验证收件和发件登录。自定义服务器配置和凭据一起加密保存在原邮箱账户表中。
 
 邮箱凭据加密保存在 PostgreSQL，临时授权信息加密保存在 Redis，十分钟后失效。用户从发现页移除邮箱即可删除服务端
 保存的凭据，也可以在提供商的安全设置中撤销对该应用的授权。收件箱和邮件正文按需从提供商读取。

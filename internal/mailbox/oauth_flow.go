@@ -84,7 +84,7 @@ func (s *service) takeFlow(ctx context.Context, key string) (oauthFlow, error) {
 }
 
 func (s *service) completeFlow(ctx context.Context, flow oauthFlow) (account, error) {
-	opts, ok := oauthConfig(s.deps.Config, flow.Provider)
+	opts, ok := s.activeOAuth(ctx, flow.Provider)
 	if !ok {
 		return account{}, unavailable()
 	}
@@ -98,8 +98,9 @@ func (s *service) completeFlow(ctx context.Context, flow oauthFlow) (account, er
 	if tokens.Refresh == "" {
 		return account{}, platform.NewError(422, "client.mail.oauthFailed")
 	}
-	if err := s.verifyIMAP(ctx, flow.Provider, flow.Email, tokens.Access); err != nil {
+	a := account{OwnerID: flow.Owner, Provider: flow.Provider, Email: flow.Email}
+	if err := s.verifyIMAP(ctx, a, mailCredential{method: oauth, secret: tokens.Access}); err != nil {
 		return account{}, err
 	}
-	return s.saveAccount(ctx, flow.Owner, flow.Provider, flow.Email, tokens.Refresh)
+	return s.saveAccount(ctx, a, mailCredential{method: oauth, secret: tokens.Refresh})
 }

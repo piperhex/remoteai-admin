@@ -51,6 +51,13 @@ func databaseFixture(t *testing.T) *service {
 	if err := db.Exec("CREATE TABLE users (id uuid PRIMARY KEY)").Error; err != nil {
 		t.Fatal(err)
 	}
+	settingsSchema, err := os.ReadFile("../../sql/20260913-chat-settings.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(string(settingsSchema)).Error; err != nil {
+		t.Fatal(err)
+	}
 	sql, err := os.ReadFile("../../sql/20261209-mailbox-accounts.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +78,8 @@ func TestPostgresOwnershipRotationAndDisconnect(t *testing.T) {
 	if err := s.deps.DB.Exec("INSERT INTO users (id) VALUES (?),(?)", owner, other).Error; err != nil {
 		t.Fatal(err)
 	}
-	a, err := s.saveAccount(ctx, owner, "qq", "Name@qq.com", "original")
+	request := account{OwnerID: owner, Provider: "qq", Email: "Name@qq.com"}
+	a, err := s.saveAccount(ctx, request, mailCredential{method: appPassword, secret: "original"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +89,7 @@ func TestPostgresOwnershipRotationAndDisconnect(t *testing.T) {
 	if _, err := s.lookup(ctx, other, a.ID); err == nil {
 		t.Fatal("other user could load the account")
 	}
-	b, err := s.saveAccount(ctx, owner, "qq", a.Email, "renewed")
+	b, err := s.saveAccount(ctx, a, mailCredential{method: appPassword, secret: "renewed"})
 	if err != nil || b.ID != a.ID {
 		t.Fatal("reconnect changed id", err)
 	}
@@ -95,7 +103,7 @@ func TestPostgresOwnershipRotationAndDisconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if secret, err := s.accessSecret(ctx, rotated); err != nil || secret != "rotated" {
+	if credential, err := s.accessCredential(ctx, rotated); err != nil || credential != (mailCredential{method: appPassword, secret: "rotated"}) {
 		t.Fatal("rotation lost", err)
 	}
 	testAccountRoutes(t, s, owner, other, a)

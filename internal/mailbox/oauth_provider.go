@@ -10,8 +10,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-
-	"github.com/piperhex/remoteai-admin/internal/platform"
 )
 
 const callbackPath = "/api/mailbox/oauth/callback"
@@ -21,28 +19,25 @@ type oauthSettings struct {
 	clientID, secret, redirect string
 }
 
-func oauthConfig(config platform.Config, provider string) (oauthSettings, bool) {
+func (v mailboxClients) provider(provider string) (oauthSettings, bool) {
 	var options oauthSettings
+	var pair clientPair
 	switch provider {
 	case "gmail":
+		pair = v.Google
 		options.authorize = "https://accounts.google.com/o/oauth2/v2/auth"
 		options.token = "https://oauth2.googleapis.com/token"
 		options.scopes = "https://mail.google.com/"
 	case "outlook":
+		pair = v.Microsoft
 		options.authorize = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
 		options.token = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
 		options.scopes = "offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send"
 	default:
 		return options, false
 	}
-	prefix := "MAILBOX_" + strings.ToUpper(provider)
-	options.clientID = strings.TrimSpace(config.Get(prefix+"_CLIENT_ID", ""))
-	options.secret = strings.TrimSpace(config.Get(prefix+"_CLIENT_SECRET", ""))
-	options.redirect = strings.TrimSpace(config.Get("MAILBOX_OAUTH_REDIRECT_URI", ""))
-	redirect, err := url.Parse(options.redirect)
-	valid := err == nil && redirect.Scheme == "https" && redirect.Hostname() != "" && redirect.User == nil &&
-		redirect.Path == callbackPath && redirect.RawQuery == "" && redirect.Fragment == ""
-	return options, valid && options.clientID != "" && options.secret != ""
+	options.clientID, options.secret, options.redirect = pair.ID, pair.Secret, v.Callback
+	return options, pair.ID != "" && pair.Secret != "" && validCallback(v.Callback)
 }
 
 func (opts oauthSettings) consentURL(flow oauthFlow, state string) string {
@@ -97,7 +92,7 @@ func (opts oauthSettings) exchange(ctx context.Context, form url.Values) (oauthT
 }
 
 func (s *service) oauthAccessToken(ctx context.Context, a account, refresh string) (string, error) {
-	opts, ok := oauthConfig(s.deps.Config, a.Provider)
+	opts, ok := s.activeOAuth(ctx, a.Provider)
 	if !ok {
 		return "", unavailable()
 	}

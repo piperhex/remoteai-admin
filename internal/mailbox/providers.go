@@ -3,8 +3,10 @@ package mailbox
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"net"
 	"net/mail"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -13,20 +15,20 @@ import (
 )
 
 type providerSettings struct {
-	imapHost string
-	smtpHost string
-	startTLS bool
-	oauth    bool
-	sendID   bool
+	imapHost      string
+	smtpHost      string
+	startTLS      bool
+	defaultMethod authMethod
+	sendID        bool
 }
 
 var providers = map[string]providerSettings{
-	"gmail":      {imapHost: "imap.gmail.com", smtpHost: "smtp.gmail.com", oauth: true},
-	"outlook":    {imapHost: "outlook.office365.com", smtpHost: "smtp-mail.outlook.com", startTLS: true, oauth: true},
-	"icloud":     {imapHost: "imap.mail.me.com", smtpHost: "smtp.mail.me.com", startTLS: true},
-	"qq":         {imapHost: "imap.qq.com", smtpHost: "smtp.qq.com", sendID: true},
-	"netease163": {imapHost: "imap.163.com", smtpHost: "smtp.163.com", sendID: true},
-	"netease126": {imapHost: "imap.126.com", smtpHost: "smtp.126.com", sendID: true},
+	"gmail":      {imapHost: "imap.gmail.com", smtpHost: "smtp.gmail.com", defaultMethod: oauth},
+	"outlook":    {imapHost: "outlook.office365.com", smtpHost: "smtp-mail.outlook.com", startTLS: true, defaultMethod: oauth},
+	"icloud":     {imapHost: "imap.mail.me.com", smtpHost: "smtp.mail.me.com", startTLS: true, defaultMethod: appPassword},
+	"qq":         {imapHost: "imap.qq.com", smtpHost: "smtp.qq.com", sendID: true, defaultMethod: appPassword},
+	"netease163": {imapHost: "imap.163.com", smtpHost: "smtp.163.com", sendID: true, defaultMethod: appPassword},
+	"netease126": {imapHost: "imap.126.com", smtpHost: "smtp.126.com", sendID: true, defaultMethod: appPassword},
 }
 
 const operationTimeout = 35 * time.Second
@@ -35,7 +37,8 @@ type service struct {
 	dateOrders dateOrderCache
 	dateFacts  dateFacts
 	deps       *platform.Dependencies
-	dialIMAP   func(context.Context, string, string, bool) (net.Conn, func(), error)
+	dialMail   func(context.Context, mailEndpoint) (net.Conn, func(), error)
+	mailRoots  *x509.CertPool
 }
 
 func smtpSettings(a account) providerSettings {
@@ -72,14 +75,35 @@ func cleanEmail(raw string) (string, error) {
 	return strings.ToLower(address.Address), nil
 }
 
+func accountEmail(provider, raw string) (string, error) {
+	normalized, err := cleanEmail(raw)
+	if err != nil || provider != "other" {
+		return normalized, err
+	}
+	// A custom IMAP server may treat the local part of the login name as case-sensitive.
+	address := strings.TrimSpace(raw)
+	domain := strings.LastIndexByte(address, '@')
+	return address[:domain] + strings.ToLower(address[domain:]), nil
+}
+
 // Each connection has a total deadline. Closing the socket also interrupts protocol reads on cancellation.
-func connect(ctx context.Context, host, port string, implicitTLS bool) (net.Conn, func(), error) {
+func connect(ctx context.Context, endpoint mailEndpoint) (net.Conn, func(), error) {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	var dialer net.Dialer
-	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, port))
+	var conn net.Conn
+	var err error
+	if endpoint.publicOnly {
+		conn, err = dialPublicMail(ctx, endpoint, net.DefaultResolver.LookupNetIP, dialer.DialContext)
+	} else {
+		addr := net.JoinHostPort(endpoint.host, strconv.Itoa(endpoint.port))
+		conn, err = dialer.DialContext(ctx, "tcp", addr)
+		if err != nil {
+			err = unavailable()
+		}
+	}
 	if err != nil {
 		cancel()
-		return nil, nil, unavailable()
+		return nil, nil, err
 	}
 	deadline, _ := ctx.Deadline()
 	if err := conn.SetDeadline(deadline); err != nil {
@@ -90,8 +114,8 @@ func connect(ctx context.Context, host, port string, implicitTLS bool) (net.Conn
 	raw := conn
 	stop := context.AfterFunc(ctx, func() { raw.Close() })
 	closeConn := func() { stop(); raw.Close(); cancel() }
-	if implicitTLS {
-		secure := tls.Client(raw, mailTLS(host))
+	if endpoint.implicitTLS() {
+		secure := tls.Client(raw, mailTLS(endpoint.host, nil))
 		if err := secure.HandshakeContext(ctx); err != nil {
 			closeConn()
 			return nil, nil, unavailable()
@@ -101,6 +125,6 @@ func connect(ctx context.Context, host, port string, implicitTLS bool) (net.Conn
 	return conn, closeConn, nil
 }
 
-func mailTLS(host string) *tls.Config {
-	return &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+func mailTLS(host string, roots *x509.CertPool) *tls.Config {
+	return &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: roots}
 }

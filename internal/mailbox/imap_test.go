@@ -43,10 +43,10 @@ func testIMAP(t *testing.T) *client.Client {
 		t.Fatal(err)
 	}
 	c.Timeout = time.Second * 5
-	if err = authenticateIMAP(c, providers["qq"], "username", "incorrect"); err == nil {
+	if err = authenticateIMAP(c, providers["qq"], "username", mailCredential{method: appPassword, secret: "incorrect"}); err == nil {
 		t.Fatal("bad credentials accepted")
 	}
-	if err = authenticateIMAP(c, providers["qq"], "username", "password"); err != nil {
+	if err = authenticateIMAP(c, providers["qq"], "username", mailCredential{method: appPassword, secret: "password"}); err != nil {
 		t.Fatal(err)
 	}
 	return c

@@ -67,20 +67,20 @@ func localTokenExchange(t *testing.T, challenge string) {
 	})
 }
 
-func localOAuthIMAP(t *testing.T, s *service, email string) {
+func localGmailIMAP(t *testing.T, s *service, serve func(net.Conn)) {
 	t.Helper()
 	fixture := httptest.NewTLSServer(nil)
 	t.Cleanup(fixture.Close)
 	roots := x509.NewCertPool()
 	roots.AddCert(fixture.Certificate())
-	s.dialIMAP = func(ctx context.Context, host, port string, secure bool) (net.Conn, func(), error) {
-		if host != "imap.gmail.com" || port != "993" || !secure {
+	s.dialMail = func(ctx context.Context, endpoint mailEndpoint) (net.Conn, func(), error) {
+		if endpoint != (mailEndpoint{"imap.gmail.com", imapTLS, false}) {
 			return nil, nil, fmt.Errorf("unexpected mail destination")
 		}
 		local, peer := net.Pipe()
 		local.SetDeadline(time.Now().Add(time.Second * 5))
 		tlsPeer := tls.Server(peer, fixture.TLS)
-		go func() { defer peer.Close(); serveXOAUTHFixture(tlsPeer, email) }()
+		go func() { defer peer.Close(); serve(tlsPeer) }()
 		client := tls.Client(local, &tls.Config{RootCAs: roots, ServerName: "example.com", MinVersion: tls.VersionTLS12})
 		if err := client.HandshakeContext(ctx); err != nil {
 			local.Close()
@@ -133,7 +133,7 @@ func TestFullMailboxOAuth(t *testing.T) {
 	if err := s.deps.DB.Exec("INSERT INTO users (id) VALUES (?)", owner).Error; err != nil {
 		t.Fatal(err)
 	}
-	localOAuthIMAP(t, s, email)
+	localGmailIMAP(t, s, func(c net.Conn) { serveXOAUTHFixture(c, email) })
 	router := gin.New()
 	s.deps.Authenticate = func(c *gin.Context) (*platform.Principal, error) {
 		if c.GetHeader("Authorization") != "Bearer fixture-session" {
@@ -186,8 +186,8 @@ func testRefresh(t *testing.T, s *service, owner, id string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := s.accessSecret(t.Context(), saved)
-	if err != nil || token != "next-access" {
+	credential, err := s.accessCredential(t.Context(), saved)
+	if err != nil || credential != (mailCredential{method: oauth, secret: "next-access"}) {
 		t.Fatal("access token refresh failed", err)
 	}
 	saved, err = s.lookup(t.Context(), owner, id)

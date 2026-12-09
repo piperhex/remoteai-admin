@@ -20,12 +20,12 @@ func (b bearer) Start() (string, []byte, error) {
 }
 func (b bearer) Next(_ []byte) ([]byte, error) { return []byte{}, nil }
 
-func (s *service) openIMAP(ctx context.Context, a account, secret string) (*client.Client, func(), error) {
-	settings, ok := providers[a.Provider]
-	if !ok {
-		return nil, nil, invalid()
+func (s *service) openIMAP(ctx context.Context, a account, credential mailCredential) (*client.Client, func(), error) {
+	endpoint, _, err := mailEndpoints(a, credential)
+	if err != nil {
+		return nil, nil, err
 	}
-	conn, closeConn, err := s.dialIMAP(ctx, settings.imapHost, "993", true)
+	conn, closeConn, err := s.dialMail(ctx, endpoint)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -34,7 +34,13 @@ func (s *service) openIMAP(ctx context.Context, a account, secret string) (*clie
 		closeConn()
 		return nil, nil, unavailable()
 	}
-	err = authenticateIMAP(c, settings, a.Email, secret)
+	if !endpoint.implicitTLS() {
+		if err := c.StartTLS(mailTLS(endpoint.host, s.mailRoots)); err != nil {
+			closeConn()
+			return nil, nil, unavailable()
+		}
+	}
+	err = authenticateIMAP(c, providers[a.Provider], a.Email, credential)
 	if err != nil {
 		closeConn()
 		return nil, nil, err
@@ -42,7 +48,7 @@ func (s *service) openIMAP(ctx context.Context, a account, secret string) (*clie
 	return c, closeConn, nil
 }
 
-func authenticateIMAP(c *client.Client, p providerSettings, email, secret string) error {
+func authenticateIMAP(c *client.Client, p providerSettings, email string, credential mailCredential) error {
 	if p.sendID {
 		extension := imid.NewClient(c)
 		available, err := extension.SupportID()
@@ -55,20 +61,20 @@ func authenticateIMAP(c *client.Client, p providerSettings, email, secret string
 			}
 		}
 	}
-	if p.oauth {
-		if err := c.Authenticate(bearer{email, secret}); err != nil {
+	if credential.method == oauth {
+		if err := c.Authenticate(bearer{email, credential.secret}); err != nil {
 			return authFailed()
 		}
 		return nil
 	}
-	if err := c.Login(email, secret); err != nil {
+	if err := c.Login(email, credential.secret); err != nil {
 		return authFailed()
 	}
 	return nil
 }
 
-func (s *service) verifyIMAP(ctx context.Context, provider, email, secret string) error {
-	_, closeConn, err := s.openIMAP(ctx, account{Provider: provider, Email: email}, secret)
+func (s *service) verifyIMAP(ctx context.Context, a account, credential mailCredential) error {
+	_, closeConn, err := s.openIMAP(ctx, a, credential)
 	if err == nil {
 		closeConn()
 	}

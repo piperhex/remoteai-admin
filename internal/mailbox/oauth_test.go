@@ -29,7 +29,7 @@ func testOAuthConfig() platform.Config {
 
 func TestOAuthConsentAndExchange(t *testing.T) {
 	config := testOAuthConfig()
-	options, ok := oauthConfig(config, "gmail")
+	options, ok := clientsFromEnvironment(config).provider("gmail")
 	if !ok {
 		t.Fatal("registered provider unavailable")
 	}
@@ -45,11 +45,11 @@ func TestOAuthConsentAndExchange(t *testing.T) {
 		query.Get("access_type") != "offline" || query.Get("client_secret") != "" {
 		t.Fatal("invalid consent request")
 	}
-	if _, ok := oauthConfig(config, "outlook"); ok {
+	if _, ok := clientsFromEnvironment(config).provider("outlook"); ok {
 		t.Fatal("unconfigured provider enabled")
 	}
 	config["MAILBOX_OAUTH_REDIRECT_URI"] = "http://mail.example.test" + callbackPath
-	if _, ok := oauthConfig(config, "gmail"); ok {
+	if _, ok := clientsFromEnvironment(config).provider("gmail"); ok {
 		t.Fatal("insecure callback accepted")
 	}
 
@@ -139,7 +139,7 @@ func TestOutlookUsesDelegatedMailPermissions(t *testing.T) {
 	config := testOAuthConfig()
 	config["MAILBOX_OUTLOOK_CLIENT_ID"] = "outlook-client"
 	config["MAILBOX_OUTLOOK_CLIENT_SECRET"] = "fixture-secret"
-	opts, ok := oauthConfig(config, "outlook")
+	opts, ok := clientsFromEnvironment(config).provider("outlook")
 	if !ok {
 		t.Fatal("Outlook registration was not enabled")
 	}

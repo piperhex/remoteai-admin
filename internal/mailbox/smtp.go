@@ -102,46 +102,46 @@ func composeMessage(from string, recipients []*mail.Address, message outgoing) (
 	return buf.Bytes(), nil
 }
 
-func openSMTP(ctx context.Context, a account, secret string) (*smtp.Client, func(), error) {
-	p := smtpSettings(a)
-	if p.smtpHost == "" {
-		return nil, nil, invalid()
-	}
-	port := "465"
-	if p.startTLS {
-		port = "587"
-	}
-	conn, closeConn, err := connect(ctx, p.smtpHost, port, !p.startTLS)
+func (s *service) openSMTP(ctx context.Context, a account, credential mailCredential) (*smtp.Client, func(), error) {
+	_, endpoint, err := mailEndpoints(a, credential)
 	if err != nil {
 		return nil, nil, err
 	}
-	c, err := smtp.NewClient(conn, p.smtpHost)
+	conn, closeConn, err := s.dialMail(ctx, endpoint)
+	if err != nil {
+		return nil, nil, err
+	}
+	c, err := smtp.NewClient(conn, endpoint.host)
 	if err != nil {
 		closeConn()
 		return nil, nil, unavailable()
 	}
-	if p.startTLS {
-		if err = c.StartTLS(mailTLS(p.smtpHost)); err != nil {
+	if !endpoint.implicitTLS() {
+		if err = c.StartTLS(mailTLS(endpoint.host, s.mailRoots)); err != nil {
 			closeConn()
 			return nil, nil, unavailable()
 		}
 	}
 	_, mechanisms := c.Extension("AUTH")
-	methods := strings.Fields(strings.ToUpper(mechanisms))
-	var auth smtp.Auth = smtp.PlainAuth("", a.Email, secret, p.smtpHost)
-	if p.oauth {
-		auth = smtpSASL{bearer{a.Email, secret}}
-	} else if !slices.Contains(methods, "PLAIN") && slices.Contains(methods, "LOGIN") {
-		auth = smtpSASL{sasl.NewLoginClient(a.Email, secret)}
-	}
-	if err = c.Auth(auth); err != nil {
+	if err = c.Auth(smtpAuth(endpoint.host, a.Email, credential, mechanisms)); err != nil {
 		closeConn()
 		return nil, nil, authFailed()
 	}
 	return c, closeConn, nil
 }
 
-func sendMessage(ctx context.Context, a account, secret string, message outgoing) error {
+func smtpAuth(host, email string, credential mailCredential, mechanisms string) smtp.Auth {
+	if credential.method == oauth {
+		return smtpSASL{bearer{email, credential.secret}}
+	}
+	methods := strings.Fields(strings.ToUpper(mechanisms))
+	if !slices.Contains(methods, "PLAIN") && slices.Contains(methods, "LOGIN") {
+		return smtpSASL{sasl.NewLoginClient(email, credential.secret)}
+	}
+	return smtp.PlainAuth("", email, credential.secret, host)
+}
+
+func (s *service) sendMessage(ctx context.Context, a account, credential mailCredential, message outgoing) error {
 	to, err := recipients(message.To)
 	if err != nil {
 		return err
@@ -150,7 +150,7 @@ func sendMessage(ctx context.Context, a account, secret string, message outgoing
 	if err != nil {
 		return err
 	}
-	c, closeConn, err := openSMTP(ctx, a, secret)
+	c, closeConn, err := s.openSMTP(ctx, a, credential)
 	if err != nil {
 		return err
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"html/template"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -21,15 +22,28 @@ func (s *service) registerOAuth(router *gin.Engine, protected *gin.RouterGroup) 
 
 func (s *service) listProviders(c *gin.Context) {
 	enabled := []string{}
+	methods := map[string][]authMethod{}
 	if _, err := s.credentialCipher(); err == nil {
-		enabled = append(enabled, "qq", "netease163", "netease126", "icloud")
-		for _, provider := range []string{"gmail", "outlook"} {
-			if _, ok := oauthConfig(s.deps.Config, provider); ok {
+		clients, err := s.readClients(c.Request.Context(), s.deps.DB)
+		if err != nil {
+			platform.Respond(c, nil, err)
+			return
+		}
+		methods["other"] = []authMethod{appPassword}
+		for _, provider := range []string{"qq", "netease163", "netease126", "icloud", "gmail", "outlook"} {
+			if _, ok := clients.provider(provider); ok {
+				methods[provider] = append(methods[provider], oauth)
+			}
+			if supportsAppPassword(provider) {
+				methods[provider] = append(methods[provider], appPassword)
+			}
+			// Older clients infer the sign-in method from the provider ID.
+			if slices.Contains(methods[provider], providers[provider].defaultMethod) {
 				enabled = append(enabled, provider)
 			}
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{"providers": enabled})
+	c.JSON(http.StatusOK, gin.H{"providers": enabled, "methods": methods})
 }
 
 func (s *service) startOAuth(c *gin.Context) {
@@ -38,7 +52,7 @@ func (s *service) startOAuth(c *gin.Context) {
 		platform.Respond(c, nil, invalid())
 		return
 	}
-	opts, ok := oauthConfig(s.deps.Config, input.Provider)
+	opts, ok := s.activeOAuth(c.Request.Context(), input.Provider)
 	if !ok {
 		platform.Respond(c, nil, unavailable())
 		return
