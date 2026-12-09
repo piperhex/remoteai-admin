@@ -43,7 +43,8 @@ func (s *service) listProviders(c *gin.Context) {
 			}
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{"providers": enabled, "methods": methods})
+	c.JSON(http.StatusOK, gin.H{"providers": enabled, "methods": methods,
+		"features": gin.H{"search": true, "richText": true}})
 }
 
 func (s *service) startOAuth(c *gin.Context) {

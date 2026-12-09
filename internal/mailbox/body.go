@@ -20,47 +20,135 @@ type textPart struct {
 	path []int
 }
 
-func bodyPart(root *imap.BodyStructure) textPart {
-	var candidate textPart
-	if root == nil {
-		return candidate
+type displayParts struct{ plain, html textPart }
+
+func bodyParts(p *imap.BodyStructure, path []int) displayParts {
+	var parts displayParts
+	if p == nil || strings.EqualFold(p.Disposition, "attachment") || p.Params["name"] != "" ||
+		p.DispositionParams["filename"] != "" {
+		return parts
 	}
-	root.Walk(func(path []int, p *imap.BodyStructure) bool {
-		if strings.EqualFold(p.Disposition, "attachment") || p.Params["name"] != "" || p.DispositionParams["filename"] != "" {
-			return false
+	if p.MIMEType == "multipart" {
+		relatedID := strings.Trim(p.Params["start"], "<>")
+		for i, child := range p.Parts {
+			if p.MIMESubType == "related" && relatedID != "" && strings.Trim(child.Id, "<>") != relatedID {
+				continue
+			}
+			part := bodyParts(child, append(path[:len(path):len(path)], i+1))
+			if part.plain.part != nil {
+				parts.plain = part.plain
+			}
+			if part.html.part != nil {
+				parts.html = part.html
+			}
+			if p.MIMESubType != "alternative" && (parts.plain.part != nil || parts.html.part != nil) {
+				break
+			}
 		}
-		if p.MIMEType == "multipart" {
-			return true
-		}
-		if p.MIMEType != "text" {
-			return false
-		}
-		if (p.MIMESubType == "plain" && (candidate.part == nil || candidate.part.MIMESubType != "plain")) ||
-			(p.MIMESubType == "html" && candidate.part == nil) {
-			candidate = textPart{p, path}
-		}
-		return false
-	})
-	return candidate
+		return parts
+	}
+	if p.MIMEType != "text" {
+		return parts
+	}
+	if len(path) == 0 {
+		path = []int{1}
+	}
+	switch p.MIMESubType {
+	case "plain":
+		parts.plain = textPart{p, path}
+	case "html":
+		parts.html = textPart{p, path}
+	}
+	return parts
 }
 
-func readBody(c *client.Client, m *imap.Message) (string, bool, error) {
-	selected := bodyPart(m.BodyStructure)
-	if selected.part == nil {
-		return "", false, nil
+type displayBody struct {
+	plain, html string
+	truncated   bool
+}
+
+type partFetch struct {
+	selected textPart
+	section  *imap.BodySectionName
+}
+
+func bodyRequests(structure *imap.BodyStructure) ([]partFetch, []imap.FetchItem) {
+	parts := bodyParts(structure, nil)
+	var plan []partFetch
+	items := []imap.FetchItem{imap.FetchUid}
+	for _, part := range []textPart{parts.plain, parts.html} {
+		if part.part == nil {
+			continue
+		}
+		section := &imap.BodySectionName{
+			BodyPartName: imap.BodyPartName{Path: part.path}, Peek: true, Partial: []int{0, maxEncodedBytes},
+		}
+		items = append(items, section.FetchItem())
+		plan = append(plan, partFetch{part, section})
 	}
-	section := &imap.BodySectionName{
-		BodyPartName: imap.BodyPartName{Path: selected.path}, Peek: true, Partial: []int{0, maxEncodedBytes},
+	return plan, items
+}
+
+func readBody(c *client.Client, m *imap.Message) (displayBody, error) {
+	plan, items := bodyRequests(m.BodyStructure)
+	if len(plan) == 0 {
+		return displayBody{}, nil
 	}
-	part, err := fetchOne(c, m.Uid, imap.FetchUid, section.FetchItem())
+	set := new(imap.SeqSet)
+	set.AddNum(m.Uid)
+	ch, done := make(chan *imap.Message), make(chan error, 1)
+	go func() { done <- c.UidFetch(set, items, ch) }()
+	var decoded bodyAlternatives
+	for msg := range ch {
+		for _, request := range plan {
+			decoded.accept(msg, request)
+		}
+	}
+	if err := <-done; err != nil || !decoded.found {
+		return displayBody{}, unavailable()
+	}
+	if decoded.plain == "" {
+		decoded.plain = decoded.fallback
+	}
+	return decoded.displayBody, nil
+}
+
+type bodyAlternatives struct {
+	displayBody
+	fallback string
+	found    bool
+}
+
+func (b *bodyAlternatives) accept(msg *imap.Message, request partFetch) {
+	reader := msg.GetBody(request.section)
+	if reader == nil {
+		return
+	}
+	content, partial, err := decodePart(reader, request.selected.part)
 	if err != nil {
-		return "", false, err
+		// A malformed alternative can still be displayed using its valid sibling.
+		b.truncated = true
+		return
 	}
-	body := part.GetBody(section)
-	if body == nil {
-		return "", false, unavailable()
+	b.found = true
+	b.truncated = b.truncated || partial
+	if request.selected.part.MIMESubType != "html" {
+		b.plain = content
+		return
 	}
-	return decodePart(body, selected.part)
+	b.html, b.fallback = renderMailHTML(content)
+	if len(b.html) > maxBodyBytes {
+		b.html = ""
+		b.truncated = true
+	}
+	if len(b.fallback) > maxBodyBytes {
+		b.fallback = validPrefix(b.fallback)
+		b.truncated = true
+	}
+}
+
+func validPrefix(text string) string {
+	return strings.ToValidUTF8(text[:maxBodyBytes], "")
 }
 
 func decodePart(body io.Reader, part *imap.BodyStructure) (string, bool, error) {
@@ -86,8 +174,8 @@ func decodePart(body io.Reader, part *imap.BodyStructure) (string, bool, error) 
 		data = data[:maxBodyBytes]
 	}
 	value := strings.ToValidUTF8(string(data), "�")
-	if part.MIMESubType == "html" {
-		value = htmlText(value)
+	if len(value) > maxBodyBytes {
+		return validPrefix(value), true, nil
 	}
 	return value, truncated, nil
 }

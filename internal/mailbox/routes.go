@@ -17,28 +17,37 @@ func Register(router *gin.Engine, deps *platform.Dependencies) error {
 	r.GET("/accounts", s.accounts)
 	r.POST("/accounts", s.connectAccount)
 	r.DELETE("/accounts/:id", s.disconnect)
-	r.GET("/accounts/:id/folders", s.imapRequest(func(_ *gin.Context, conn *client.Client, _ string) (interface{}, error) {
-		result, err := listFolders(conn)
-		return gin.H{"folders": result}, err
-	}))
-	r.GET("/accounts/:id/messages", s.imapRequest(func(c *gin.Context, conn *client.Client, scope string) (interface{}, error) {
-		folder, before := c.DefaultQuery("folder", "INBOX"), c.Query("before")
-		if c.Query("order") == "date" {
-			return s.listByDate(conn, scope, folder, before)
-		}
-		return listMessages(conn, folder, before)
-	}))
-	r.GET("/accounts/:id/messages/:uid", s.imapRequest(func(c *gin.Context, conn *client.Client, _ string) (interface{}, error) {
-		return readMessage(conn, c.DefaultQuery("folder", "INBOX"), c.Param("uid"))
-	}))
+	r.GET("/accounts/:id/folders", s.imapRequest(accountFolders))
+	r.GET("/accounts/:id/messages", s.imapRequest(s.accountMessages))
+	r.GET("/accounts/:id/messages/:uid", s.imapRequest(accountMessage))
 	r.POST("/accounts/:id/send", s.send)
 	s.registerOAuth(router, r)
 	s.registerAdminSettings(router)
 	return nil
 }
 
+func accountFolders(_ *gin.Context, conn *client.Client, _ mailboxSource) (interface{}, error) {
+	result, err := listFolders(conn)
+	return gin.H{"folders": result}, err
+}
+
+func (s *service) accountMessages(c *gin.Context, conn *client.Client, source mailboxSource) (interface{}, error) {
+	return s.mailPage(conn, source.scope, listRequest{
+		folder: c.DefaultQuery("folder", "INBOX"), before: c.Query("before"), query: c.Query("q"),
+		byDate: c.Query("order") == "date", imapHost: source.host,
+	})
+}
+
+func accountMessage(c *gin.Context, conn *client.Client, _ mailboxSource) (interface{}, error) {
+	return readMessage(conn, c.DefaultQuery("folder", "INBOX"), c.Param("uid"))
+}
+
 func decode(c *gin.Context, value interface{}) error {
-	body := http.MaxBytesReader(c.Writer, c.Request.Body, 2*maxBodyBytes)
+	return decodeSized(c, value, 2*maxBodyBytes)
+}
+
+func decodeSized(c *gin.Context, value interface{}, limit int64) error {
+	body := http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	decoder := json.NewDecoder(body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(value); err != nil {
@@ -114,7 +123,17 @@ func (s *service) accountAccess(ctx context.Context, c *gin.Context) (account, m
 	return a, credential, err
 }
 
-type imapOperation func(*gin.Context, *client.Client, string) (interface{}, error)
+type mailboxSource struct{ scope, host string }
+
+func sourceFor(a account, credential mailCredential) mailboxSource {
+	host := providers[a.Provider].imapHost
+	if credential.servers != nil {
+		host = credential.servers.IMAPHost
+	}
+	return mailboxSource{credential.orderScope(a.ID), host}
+}
+
+type imapOperation func(*gin.Context, *client.Client, mailboxSource) (interface{}, error)
 
 func (s *service) imapRequest(operation imapOperation) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -131,14 +150,14 @@ func (s *service) imapRequest(operation imapOperation) gin.HandlerFunc {
 			return
 		}
 		defer closeConn()
-		result, err := operation(c, conn, credential.orderScope(a.ID))
+		result, err := operation(c, conn, sourceFor(a, credential))
 		platform.Respond(c, result, err)
 	}
 }
 
 func (s *service) send(c *gin.Context) {
 	var message outgoing
-	if err := decode(c, &message); err != nil {
+	if err := decodeSized(c, &message, maxMessageJSONBytes); err != nil {
 		platform.Respond(c, nil, err)
 		return
 	}

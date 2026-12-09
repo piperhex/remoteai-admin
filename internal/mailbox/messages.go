@@ -1,6 +1,7 @@
 package mailbox
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,12 +24,14 @@ type summary struct {
 type messagePage struct {
 	Messages []summary `json:"messages"`
 	Next     string    `json:"next"`
+	Total    uint32    `json:"total"`
 }
 type detail struct {
 	summary
 	ReplyTo           string `json:"replyTo"`
 	InternetMessageID string `json:"internetMessageId,omitempty"`
 	Body              string `json:"body"`
+	HTML              string `json:"html,omitempty"`
 	Truncated         bool   `json:"truncated"`
 }
 
@@ -96,8 +99,8 @@ func fetchOne(c *client.Client, uid uint32, items ...imap.FetchItem) (*imap.Mess
 	go func() { done <- c.UidFetch(set, items, ch) }()
 	var m *imap.Message
 	for candidate := range ch {
-		if candidate.Uid == uid && (m == nil || len(candidate.Items) > len(m.Items)) {
-			m = candidate
+		if candidate.Uid == uid {
+			m = mergeFetchedMessage(m, candidate)
 		}
 	}
 	if err := <-done; err != nil {
@@ -107,6 +110,35 @@ func fetchOne(c *client.Client, uid uint32, items ...imap.FetchItem) (*imap.Mess
 		return nil, notFound()
 	}
 	return m, nil
+}
+
+// An IMAP server can split one requested record into multiple FETCH responses.
+func mergeFetchedMessage(current, part *imap.Message) *imap.Message {
+	if current == nil {
+		return part
+	}
+	if part.Uid != 0 {
+		current.Uid = part.Uid
+	}
+	if part.Envelope != nil {
+		current.Envelope = part.Envelope
+	}
+	if part.BodyStructure != nil {
+		current.BodyStructure = part.BodyStructure
+	}
+	if part.Flags != nil {
+		current.Flags = part.Flags
+	}
+	if !part.InternalDate.IsZero() {
+		current.InternalDate = part.InternalDate
+	}
+	if len(part.Body) > 0 {
+		if current.Body == nil {
+			current.Body = make(map[*imap.BodySectionName]imap.Literal)
+		}
+		maps.Copy(current.Body, part.Body)
+	}
+	return current
 }
 
 func listMessages(c *client.Client, folder, before string) (messagePage, error) {
@@ -119,6 +151,7 @@ func listMessages(c *client.Client, folder, before string) (messagePage, error) 
 		return page, notFound()
 	}
 	end := box.Messages
+	page.Total = box.Messages
 	if before != "" {
 		uid, err := parseUID(before, box.UidValidity)
 		if err != nil {
@@ -147,7 +180,7 @@ func listMessages(c *client.Client, folder, before string) (messagePage, error) 
 func fetchPage(c *client.Client, validity, start, end uint32) ([]summary, error) {
 	set := new(imap.SeqSet)
 	set.AddRange(start, end)
-	messages, err := fetchSummaries(c.Fetch, set, validity)
+	messages, err := fetchSummaries(c.Fetch, set, validity, false)
 	if err != nil {
 		return nil, err
 	}
@@ -162,20 +195,28 @@ func fetchPage(c *client.Client, validity, start, end uint32) ([]summary, error)
 
 type fetchFunc func(*imap.SeqSet, []imap.FetchItem, chan *imap.Message) error
 
-func fetchSummaries(fetch fetchFunc, set *imap.SeqSet, validity uint32) (map[uint32]summary, error) {
+func fetchSummaries(fetch fetchFunc, set *imap.SeqSet, validity uint32, byUID bool) (map[uint32]summary, error) {
 	ch := make(chan *imap.Message)
 	done := make(chan error, 1)
 	items := []imap.FetchItem{imap.FetchEnvelope, imap.FetchInternalDate, imap.FetchFlags, imap.FetchUid,
 		dateHeaderSection().FetchItem()}
 	go func() { done <- fetch(set, items, ch) }()
-	messages := make(map[uint32]summary)
+	fragments := make(map[uint32]*imap.Message)
 	for m := range ch {
-		if m.Envelope != nil && m.Uid != 0 {
-			messages[m.Uid] = messageSummary(m, validity)
+		key := m.SeqNum
+		if byUID {
+			key = m.Uid
 		}
+		fragments[key] = mergeFetchedMessage(fragments[key], m)
 	}
 	if err := <-done; err != nil {
 		return nil, unavailable()
+	}
+	messages := make(map[uint32]summary, len(fragments))
+	for _, m := range fragments {
+		if m.Envelope != nil && m.Uid != 0 {
+			messages[m.Uid] = messageSummary(m, validity)
+		}
 	}
 	return messages, nil
 }
@@ -218,10 +259,11 @@ func readMessage(c *client.Client, folder, id string) (detail, error) {
 			d.ReplyTo = addressList(m.Envelope.From, false)
 		}
 	}
-	d.Body, d.Truncated, err = readBody(c, m)
+	body, err := readBody(c, m)
 	if err != nil {
 		return d, err
 	}
+	d.Body, d.HTML, d.Truncated = body.plain, body.html, body.truncated
 	if d.Unread && !box.ReadOnly {
 		set := new(imap.SeqSet)
 		set.AddNum(m.Uid)

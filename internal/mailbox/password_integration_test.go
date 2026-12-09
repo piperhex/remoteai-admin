@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/emersion/go-imap/client"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/piperhex/remoteai-admin/internal/platform"
@@ -69,9 +68,7 @@ func TestGmailAppPasswordReconnect(t *testing.T) {
 	router := gin.New()
 	router.Use(func(c *gin.Context) { c.Set("principal", &platform.Principal{ID: owner}) })
 	router.POST("/accounts", s.connectAccount)
-	router.GET("/accounts/:id/folders", s.imapRequest(func(_ *gin.Context, c *client.Client, _ string) (interface{}, error) {
-		return listFolders(c)
-	}))
+	router.GET("/accounts/:id/folders", s.imapRequest(accountFolders))
 	link := func(code string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		body := fmt.Sprintf(`{"provider":"gmail","authMethod":"appPassword","email":%q,"authorizationCode":%q}`, email, code)

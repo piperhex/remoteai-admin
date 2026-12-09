@@ -20,6 +20,7 @@ type dateWindow struct {
 	key        orderKey
 	anchor     datedUID
 	seen       map[uint32]bool
+	matches    map[uint32]bool
 	rows       []datedUID
 	end, upper time.Time
 	days       int
@@ -94,7 +95,7 @@ func dateRangeIDs(c *client.Client, from, until time.Time) ([]uint32, error) {
 
 func (w *dateWindow) fresh(ids []uint32) []uint32 {
 	return slices.DeleteFunc(ids, func(uid uint32) bool {
-		return w.seen[uid] || uid == 0 || (w.key.next != 0 && uid >= w.key.next)
+		return w.seen[uid] || uid == 0 || (w.key.next != 0 && uid >= w.key.next) || (w.matches != nil && !w.matches[uid])
 	})
 }
 
@@ -170,8 +171,11 @@ func (s *service) windowDatePage(c *client.Client, key orderKey, uid uint32) (me
 		return messagePage{}, err
 	}
 	w := newDateWindow(key, anchor)
-	possible := int(key.count)
-	counted := uid == 0
+	return s.pageInWindow(c, w, int(key.count))
+}
+
+func (s *service) pageInWindow(c *client.Client, w *dateWindow, possible int) (messagePage, error) {
+	counted := w.anchor.uid == 0
 	for {
 		lower, err := w.scan(c, &s.dateFacts)
 		if err != nil {

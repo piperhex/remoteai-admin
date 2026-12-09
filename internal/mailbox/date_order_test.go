@@ -131,7 +131,7 @@ func TestDateOrderUsesUIDSortWhenAdvertised(t *testing.T) {
 	if _, err := c.Select("INBOX", true); err != nil {
 		t.Fatal(err)
 	}
-	ids, supported, err := serverDateOrder(c)
+	ids, supported, err := serverDateOrder(c, imap.NewSearchCriteria())
 	if err != nil || !supported || !slices.Equal(ids, []uint32{9, 8, 12}) {
 		t.Fatal(ids, err)
 	}

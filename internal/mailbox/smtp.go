@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"mime"
-	"mime/quotedprintable"
 	"net/mail"
 	"net/smtp"
 	"slices"
@@ -23,6 +21,7 @@ type outgoing struct {
 	To        string `json:"to"`
 	Subject   string `json:"subject"`
 	Body      string `json:"body"`
+	HTML      string `json:"html,omitempty"`
 	InReplyTo string `json:"inReplyTo,omitempty"`
 }
 
@@ -72,7 +71,7 @@ func recipients(raw string) ([]*mail.Address, error) {
 
 func composeMessage(from string, recipients []*mail.Address, message outgoing) ([]byte, error) {
 	if strings.IndexFunc(message.Subject, unicode.IsControl) >= 0 || len(message.Subject) > 512 ||
-		len(message.Body) > maxBodyBytes {
+		len(message.Body) > maxBodyBytes || len(message.HTML) > maxBodyBytes {
 		return nil, invalid()
 	}
 	addresses := make([]string, len(recipients))
@@ -90,13 +89,7 @@ func composeMessage(from string, recipients []*mail.Address, message outgoing) (
 		}
 		fmt.Fprintf(&buf, "In-Reply-To: %s\r\nReferences: %s\r\n", message.InReplyTo, message.InReplyTo)
 	}
-	buf.WriteString("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n")
-	buf.WriteString("Content-Transfer-Encoding: quoted-printable\r\n\r\n")
-	w := quotedprintable.NewWriter(&buf)
-	if _, err := io.WriteString(w, message.Body); err != nil {
-		return nil, invalid()
-	}
-	if err := w.Close(); err != nil {
+	if err := writeMailBody(&buf, message); err != nil {
 		return nil, invalid()
 	}
 	return buf.Bytes(), nil

@@ -36,27 +36,34 @@ func (s *service) listByDate(c *client.Client, accountID, folder, before string)
 		return page, err
 	}
 	if !indexed {
-		return s.windowDatePage(c, key, anchor)
+		page, err = s.windowDatePage(c, key, anchor)
+	} else {
+		page, err = anchoredPage(c, key.validity, anchor, ids)
 	}
+	page.Total = box.Messages
+	return page, err
+}
+
+func anchoredPage(c *client.Client, validity, anchor uint32, ids []uint32) (messagePage, error) {
 	if anchor != 0 {
 		index := slices.Index(ids, anchor)
 		if index < 0 {
-			return page, changed()
+			return messagePage{}, changed()
 		}
 		ids = ids[index+1:]
 	}
-	return fetchOrderedPage(c, box.UidValidity, ids)
+	return fetchOrderedPage(c, validity, ids)
 }
 
 func (s *service) dateIndex(c *client.Client, key orderKey) ([]uint32, bool, error) {
 	if ids, ok := s.dateOrders.lookup(key); ok || key.count == 0 {
 		return ids, true, nil
 	}
-	ids, supported, err := serverDateOrder(c)
+	ids, supported, err := serverDateOrder(c, imap.NewSearchCriteria())
 	if err != nil {
 		return nil, false, err
 	}
-	if !supported {
+	if !supported || len(ids) != int(key.count) {
 		if key.count > smallDateIndex {
 			return nil, false, nil
 		}
@@ -78,7 +85,7 @@ func fetchOrderedPage(c *client.Client, validity uint32, ids []uint32) (messageP
 		size := min(len(ids), int(pageSize)-len(page.Messages))
 		set := new(imap.SeqSet)
 		set.AddNum(ids[:size]...)
-		rows, err := fetchSummaries(c.UidFetch, set, validity)
+		rows, err := fetchSummaries(c.UidFetch, set, validity, true)
 		if err != nil {
 			return page, err
 		}
@@ -91,7 +98,7 @@ func fetchOrderedPage(c *client.Client, validity uint32, ids []uint32) (messageP
 	return page, nil
 }
 
-func serverDateOrder(c *client.Client) ([]uint32, bool, error) {
+func serverDateOrder(c *client.Client, criteria *imap.SearchCriteria) ([]uint32, bool, error) {
 	sorter := sortthread.NewSortClient(c)
 	supported, err := sorter.SupportSort()
 	if err != nil {
@@ -100,7 +107,7 @@ func serverDateOrder(c *client.Client) ([]uint32, bool, error) {
 	if !supported {
 		return nil, false, nil
 	}
-	ids, err := sorter.UidSort([]sortthread.SortCriterion{{Field: sortthread.SortDate}}, imap.NewSearchCriteria())
+	ids, err := sorter.UidSort([]sortthread.SortCriterion{{Field: sortthread.SortDate}}, criteria)
 	if err != nil {
 		// A server may advertise SORT yet reject this command. SEARCH and FETCH still work on a selected mailbox.
 		if c.State() == imap.SelectedState {

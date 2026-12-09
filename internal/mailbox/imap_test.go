@@ -98,10 +98,10 @@ func TestTextPartUsesDisplayContent(t *testing.T) {
 	text := &imap.BodyStructure{
 		MIMEType: "text", MIMESubType: "plain", Encoding: "base64", Params: map[string]string{"charset": "GB18030"},
 	}
-	root := &imap.BodyStructure{MIMEType: "multipart", Parts: []*imap.BodyStructure{
+	root := &imap.BodyStructure{MIMEType: "multipart", MIMESubType: "alternative", Parts: []*imap.BodyStructure{
 		{MIMEType: "text", MIMESubType: "html"}, {MIMEType: "text", MIMESubType: "plain", Disposition: "attachment"}, text,
 	}}
-	selected := bodyPart(root)
+	selected := bodyParts(root, nil).plain
 	if selected.part != text || len(selected.path) != 1 || selected.path[0] != 3 {
 		t.Fatal(selected)
 	}
@@ -112,6 +112,7 @@ func TestTextPartUsesDisplayContent(t *testing.T) {
 	}
 	source := "<head><style>hidden</style></head><p>Hello &amp; welcome</p><script>hidden</script><img src='/remote'>"
 	body, truncated, err = decodePart(strings.NewReader(source), root.Parts[0])
+	_, body = renderMailHTML(body)
 	if err != nil || truncated || strings.TrimSpace(body) != "Hello & welcome" {
 		t.Fatal(body, truncated, err)
 	}
@@ -119,5 +120,36 @@ func TestTextPartUsesDisplayContent(t *testing.T) {
 		&imap.BodyStructure{MIMEType: "text", MIMESubType: "plain"})
 	if err != nil || len(body) != maxBodyBytes || !truncated {
 		t.Fatal(len(body), truncated, err)
+	}
+}
+
+func TestSplitFetchPreservesSummaryAndDisplayStructure(t *testing.T) {
+	const validity, uid = 3, 97
+	sent := time.Date(2025, 6, 1, 8, 0, 0, 0, time.UTC)
+	for _, byUID := range []bool{false, true} {
+		fetch := func(_ *imap.SeqSet, _ []imap.FetchItem, ch chan *imap.Message) error {
+			defer close(ch)
+			envelope := &imap.Message{SeqNum: 6, Envelope: &imap.Envelope{Subject: "Split response"}}
+			flags := &imap.Message{SeqNum: 6, Uid: uid, Flags: []string{imap.SeenFlag}, InternalDate: sent.Add(time.Hour)}
+			if byUID {
+				envelope.Uid, flags.SeqNum = uid, 5
+			}
+			header := "Date: " + sent.Format(time.RFC1123Z) + "\r\n\r\n"
+			section := dateHeaderSection()
+			section.Peek = false
+			flags.Body = map[*imap.BodySectionName]imap.Literal{section: strings.NewReader(header)}
+			ch <- envelope
+			ch <- flags
+			return nil
+		}
+		rows, err := fetchSummaries(fetch, nil, validity, byUID)
+		row := rows[uid]
+		if err != nil || row.ID != "3.97" || row.Subject != "Split response" || row.Unread || row.Date != sent.Format(time.RFC3339) {
+			t.Fatal(byUID, row, err)
+		}
+	}
+	meta := mergeFetchedMessage(&imap.Message{Uid: uid}, &imap.Message{BodyStructure: &imap.BodyStructure{MIMEType: "text"}})
+	if meta.Uid != uid || meta.BodyStructure == nil {
+		t.Fatal("lost display structure")
 	}
 }
