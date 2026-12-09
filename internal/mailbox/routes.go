@@ -30,7 +30,11 @@ func Register(router *gin.Engine, deps *platform.Dependencies) error {
 		return gin.H{"folders": result}, err
 	}))
 	r.GET("/accounts/:id/messages", s.imapRequest(func(c *gin.Context, conn *client.Client) (interface{}, error) {
-		return listMessages(conn, c.DefaultQuery("folder", "INBOX"), c.Query("before"))
+		folder, before := c.DefaultQuery("folder", "INBOX"), c.Query("before")
+		if c.Query("order") == "date" {
+			return s.listByDate(conn, c.Param("id"), folder, before)
+		}
+		return listMessages(conn, folder, before)
 	}))
 	r.GET("/accounts/:id/messages/:uid", s.imapRequest(func(c *gin.Context, conn *client.Client) (interface{}, error) {
 		return readMessage(conn, c.DefaultQuery("folder", "INBOX"), c.Param("uid"))

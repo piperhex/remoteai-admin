@@ -32,8 +32,10 @@ var providers = map[string]providerSettings{
 const operationTimeout = 35 * time.Second
 
 type service struct {
-	deps     *platform.Dependencies
-	dialIMAP func(context.Context, string, string, bool) (net.Conn, func(), error)
+	dateOrders dateOrderCache
+	dateFacts  dateFacts
+	deps       *platform.Dependencies
+	dialIMAP   func(context.Context, string, string, bool) (net.Conn, func(), error)
 }
 
 func smtpSettings(a account) providerSettings {

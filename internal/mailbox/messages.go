@@ -54,12 +54,19 @@ func messageSummary(m *imap.Message, validity uint32) summary {
 	id := strconv.FormatUint(uint64(validity), 10) + "." + strconv.FormatUint(uint64(m.Uid), 10)
 	seen := slices.ContainsFunc(m.Flags, func(flag string) bool { return strings.EqualFold(flag, imap.SeenFlag) })
 	s := summary{ID: id, Unread: !seen}
+	date := m.InternalDate
 	if m.Envelope != nil {
 		s.Subject = m.Envelope.Subject
 		s.From = addressList(m.Envelope.From, true)
 		if !m.Envelope.Date.IsZero() {
-			s.Date = m.Envelope.Date.Format(time.RFC3339)
+			date = m.Envelope.Date
 		}
+	}
+	if header := m.GetBody(dateHeaderSection()); header != nil {
+		date = headerDate(header, m.InternalDate)
+	}
+	if !date.IsZero() {
+		s.Date = date.Format(time.RFC3339)
 	}
 	return s
 }
@@ -140,28 +147,47 @@ func listMessages(c *client.Client, folder, before string) (messagePage, error) 
 func fetchPage(c *client.Client, validity, start, end uint32) ([]summary, error) {
 	set := new(imap.SeqSet)
 	set.AddRange(start, end)
-	ch := make(chan *imap.Message)
-	done := make(chan error, 1)
-	go func() { done <- c.Fetch(set, []imap.FetchItem{imap.FetchEnvelope, imap.FetchFlags, imap.FetchUid}, ch) }()
-	messages := make(map[uint32]*imap.Message)
-	for m := range ch {
-		if m.Envelope != nil && m.Uid != 0 {
-			messages[m.Uid] = m
-		}
-	}
-	if err := <-done; err != nil {
-		return nil, unavailable()
+	messages, err := fetchSummaries(c.Fetch, set, validity)
+	if err != nil {
+		return nil, err
 	}
 	ids := make([]uint32, 0, len(messages))
 	for uid := range messages {
 		ids = append(ids, uid)
 	}
 	slices.Sort(ids)
-	result := make([]summary, 0, len(ids))
-	for i := len(ids) - 1; i >= 0; i-- {
-		result = append(result, messageSummary(messages[ids[i]], validity))
+	slices.Reverse(ids)
+	return orderedSummaries(messages, ids), nil
+}
+
+type fetchFunc func(*imap.SeqSet, []imap.FetchItem, chan *imap.Message) error
+
+func fetchSummaries(fetch fetchFunc, set *imap.SeqSet, validity uint32) (map[uint32]summary, error) {
+	ch := make(chan *imap.Message)
+	done := make(chan error, 1)
+	items := []imap.FetchItem{imap.FetchEnvelope, imap.FetchInternalDate, imap.FetchFlags, imap.FetchUid,
+		dateHeaderSection().FetchItem()}
+	go func() { done <- fetch(set, items, ch) }()
+	messages := make(map[uint32]summary)
+	for m := range ch {
+		if m.Envelope != nil && m.Uid != 0 {
+			messages[m.Uid] = messageSummary(m, validity)
+		}
 	}
-	return result, nil
+	if err := <-done; err != nil {
+		return nil, unavailable()
+	}
+	return messages, nil
+}
+
+func orderedSummaries(messages map[uint32]summary, ids []uint32) []summary {
+	result := make([]summary, 0, len(ids))
+	for _, id := range ids {
+		if row, ok := messages[id]; ok {
+			result = append(result, row)
+		}
+	}
+	return result
 }
 
 func readMessage(c *client.Client, folder, id string) (detail, error) {
@@ -177,7 +203,8 @@ func readMessage(c *client.Client, folder, id string) (detail, error) {
 	if err != nil {
 		return d, err
 	}
-	m, err := fetchOne(c, uid, imap.FetchEnvelope, imap.FetchFlags, imap.FetchUid, imap.FetchBodyStructure)
+	m, err := fetchOne(c, uid, imap.FetchEnvelope, imap.FetchInternalDate,
+		imap.FetchFlags, imap.FetchUid, imap.FetchBodyStructure, dateHeaderSection().FetchItem())
 	if err != nil {
 		return d, err
 	}
