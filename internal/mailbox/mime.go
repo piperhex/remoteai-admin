@@ -14,32 +14,49 @@ import (
 const maxMessageJSONBytes = 6 * (2*maxBodyBytes + 8*1024)
 
 func writeMailBody(buf *bytes.Buffer, msg outgoing) error {
+	header, contents, err := primaryMailBody(msg)
+	if err != nil {
+		return err
+	}
 	buf.WriteString("MIME-Version: 1.0\r\n")
+	for key, values := range header {
+		fmt.Fprintf(buf, "%s: %s\r\n", key, values[0])
+	}
+	buf.WriteString("\r\n")
+	_, err = buf.Write(contents)
+	return err
+}
+
+func primaryMailBody(msg outgoing) (textproto.MIMEHeader, []byte, error) {
 	rich, plain := "", msg.Body
 	if msg.HTML != "" {
 		markup, fallback := renderMailHTML(msg.HTML)
 		if len(markup) > maxBodyBytes {
-			return invalid()
+			return nil, nil, invalid()
 		}
 		rich = markup
 		if plain == "" {
 			plain = fallback
 		}
 	}
+	h := make(textproto.MIMEHeader)
+	var contents bytes.Buffer
 	if rich == "" {
-		buf.WriteString("Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
-		return writeQuoted(buf, plain)
+		h.Set("Content-Type", "text/plain; charset=utf-8")
+		h.Set("Content-Transfer-Encoding", "quoted-printable")
+		err := writeQuoted(&contents, plain)
+		return h, contents.Bytes(), err
 	}
-	w := multipart.NewWriter(buf)
-	value := mime.FormatMediaType("multipart/alternative", map[string]string{"boundary": w.Boundary()})
-	fmt.Fprintf(buf, "Content-Type: %s\r\n\r\n", value)
+	w := multipart.NewWriter(&contents)
+	h.Set("Content-Type", mime.FormatMediaType("multipart/alternative", map[string]string{"boundary": w.Boundary()}))
 	if err := writeAlternative(w, "text/plain", plain); err != nil {
-		return err
+		return nil, nil, err
 	}
 	if err := writeAlternative(w, "text/html", rich); err != nil {
-		return err
+		return nil, nil, err
 	}
-	return w.Close()
+	err := w.Close()
+	return h, contents.Bytes(), err
 }
 
 func writeAlternative(w *multipart.Writer, subtype, content string) error {

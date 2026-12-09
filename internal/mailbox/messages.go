@@ -28,11 +28,12 @@ type messagePage struct {
 }
 type detail struct {
 	summary
-	ReplyTo           string `json:"replyTo"`
-	InternetMessageID string `json:"internetMessageId,omitempty"`
-	Body              string `json:"body"`
-	HTML              string `json:"html,omitempty"`
-	Truncated         bool   `json:"truncated"`
+	Attachments       []mailAttachment `json:"attachments"`
+	ReplyTo           string           `json:"replyTo"`
+	InternetMessageID string           `json:"internetMessageId,omitempty"`
+	Body              string           `json:"body"`
+	HTML              string           `json:"html,omitempty"`
+	Truncated         bool             `json:"truncated"`
 }
 
 func validFolder(value string) bool {
@@ -250,6 +251,7 @@ func readMessage(c *client.Client, folder, id string) (detail, error) {
 		return d, err
 	}
 	d.summary = messageSummary(m, box.UidValidity)
+	d.Attachments = attachmentList(m.BodyStructure)
 	if m.Envelope != nil {
 		d.ReplyTo = addressList(m.Envelope.ReplyTo, false)
 		if validMessageID(m.Envelope.MessageId) {

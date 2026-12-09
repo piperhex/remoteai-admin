@@ -86,6 +86,14 @@ func TestPostgresOwnershipRotationAndDisconnect(t *testing.T) {
 	if a.Email != "name@qq.com" || a.EncryptedSecret == "original" {
 		t.Fatal("credential stored unencrypted")
 	}
+	download := gin.New()
+	download.Use(func(c *gin.Context) { c.Set("principal", &platform.Principal{ID: other}) })
+	download.GET("/accounts/:id/messages/:uid/attachments/:part", s.imapRequest(accountAttachment, transferTimeout))
+	notOwner := httptest.NewRecorder()
+	download.ServeHTTP(notOwner, httptest.NewRequest("GET", "/accounts/"+a.ID+"/messages/1.4/attachments/2", nil))
+	if notOwner.Code != http.StatusNotFound {
+		t.Fatal("attachment access escaped owner scope", notOwner.Code)
+	}
 	if _, err := s.lookup(ctx, other, a.ID); err == nil {
 		t.Fatal("other user could load the account")
 	}

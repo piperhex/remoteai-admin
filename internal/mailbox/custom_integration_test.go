@@ -159,9 +159,16 @@ func TestCustomMailboxConnectionAndSubmission(t *testing.T) {
 		}
 		stableID = linked.ID
 		checkSavedCustomMailbox(t, s, linked.ID, owner, *servers)
-		w = post("/accounts/"+linked.ID+"/send", outgoing{To: "recipient@example.org", Body: "fixture body"})
-		if w.Code != 201 || !strings.Contains(<-fixture.messages, "fixture body") {
+		w = post("/accounts/"+linked.ID+"/send", outgoing{To: "recipient@example.org", Body: "fixture body",
+			HTML: "<b>fixture body</b>", Attachments: outgoingAttachments{fixtureAttachment("fixture.txt", []byte("file data"))}})
+		if w.Code != 201 {
 			t.Fatal("submission from saved account failed", w.Code)
+		}
+		message := <-fixture.messages
+		for _, wanted := range []string{"fixture body", "multipart/alternative", "multipart/mixed", "fixture.txt", "ZmlsZSBkYXRh"} {
+			if !strings.Contains(message, wanted) {
+				t.Fatal("SMTP submission missing", wanted)
+			}
 		}
 	}
 	bad := &mailServers{"imap.example.com", imapTLS, "smtp.example.com", smtpTLS}

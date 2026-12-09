@@ -32,6 +32,7 @@ var providers = map[string]providerSettings{
 }
 
 const operationTimeout = 35 * time.Second
+const transferTimeout = 2 * time.Minute
 
 type service struct {
 	dateOrders dateOrderCache
@@ -88,7 +89,11 @@ func accountEmail(provider, raw string) (string, error) {
 
 // Each connection has a total deadline. Closing the socket also interrupts protocol reads on cancellation.
 func connect(ctx context.Context, endpoint mailEndpoint) (net.Conn, func(), error) {
-	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
+	timeout := operationTimeout
+	if _, ok := ctx.Deadline(); ok {
+		timeout = transferTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	var dialer net.Dialer
 	var conn net.Conn
 	var err error

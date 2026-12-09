@@ -24,8 +24,7 @@ type displayParts struct{ plain, html textPart }
 
 func bodyParts(p *imap.BodyStructure, path []int) displayParts {
 	var parts displayParts
-	if p == nil || strings.EqualFold(p.Disposition, "attachment") || p.Params["name"] != "" ||
-		p.DispositionParams["filename"] != "" {
+	if p == nil || strings.EqualFold(p.Disposition, "attachment") || partFilename(p) != "" {
 		return parts
 	}
 	if p.MIMEType == "multipart" {

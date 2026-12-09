@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/mail"
 	"net/smtp"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -146,7 +147,7 @@ func TestSendRequestAccommodatesBothFullSizeAlternatives(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest("POST", "/send", bytes.NewReader(b))
 	var decoded outgoing
-	if err := decodeSized(c, &decoded, maxMessageJSONBytes); err != nil || decoded != msg {
+	if err := decodeSized(c, &decoded, maxMessageJSONBytes); err != nil || !reflect.DeepEqual(decoded, msg) {
 		t.Fatal(err)
 	}
 	if _, err := composeMessage("sender@example.test", nil, decoded); err != nil {

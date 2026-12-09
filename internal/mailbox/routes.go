@@ -3,8 +3,10 @@ package mailbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/emersion/go-imap/client"
 	"github.com/gin-gonic/gin"
@@ -20,6 +22,10 @@ func Register(router *gin.Engine, deps *platform.Dependencies) error {
 	r.GET("/accounts/:id/folders", s.imapRequest(accountFolders))
 	r.GET("/accounts/:id/messages", s.imapRequest(s.accountMessages))
 	r.GET("/accounts/:id/messages/:uid", s.imapRequest(accountMessage))
+	const attachmentRoute = "/accounts/:id/messages/:uid/attachments/:part"
+	attachment := s.imapRequest(accountAttachment, transferTimeout)
+	r.GET(attachmentRoute, attachment)
+	r.HEAD(attachmentRoute, attachment)
 	r.POST("/accounts/:id/send", s.send)
 	s.registerOAuth(router, r)
 	s.registerAdminSettings(router)
@@ -51,6 +57,16 @@ func decodeSized(c *gin.Context, value interface{}, limit int64) error {
 	decoder := json.NewDecoder(body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(value); err != nil {
+		if limit == maxSendJSONBytes {
+			var public *platform.HTTPError
+			var large *http.MaxBytesError
+			if errors.As(err, &public) {
+				return public
+			}
+			if errors.As(err, &large) {
+				return tooLarge()
+			}
+		}
 		return invalid()
 	}
 	if decoder.Decode(new(interface{})) != io.EOF {
@@ -135,9 +151,13 @@ func sourceFor(a account, credential mailCredential) mailboxSource {
 
 type imapOperation func(*gin.Context, *client.Client, mailboxSource) (interface{}, error)
 
-func (s *service) imapRequest(operation imapOperation) gin.HandlerFunc {
+func (s *service) imapRequest(operation imapOperation, limits ...time.Duration) gin.HandlerFunc {
+	timeout := operationTimeout
+	if len(limits) == 1 {
+		timeout = limits[0]
+	}
 	return func(c *gin.Context) {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), operationTimeout)
+		ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
 		defer cancel()
 		a, credential, err := s.accountAccess(ctx, c)
 		if err != nil {
@@ -151,17 +171,25 @@ func (s *service) imapRequest(operation imapOperation) gin.HandlerFunc {
 		}
 		defer closeConn()
 		result, err := operation(c, conn, sourceFor(a, credential))
+		if file, ok := result.(*downloadedAttachment); ok && err == nil {
+			file.serve(c)
+			return
+		}
 		platform.Respond(c, result, err)
 	}
 }
 
 func (s *service) send(c *gin.Context) {
 	var message outgoing
-	if err := decodeSized(c, &message, maxMessageJSONBytes); err != nil {
+	if err := decodeSized(c, &message, maxSendJSONBytes); err != nil {
 		platform.Respond(c, nil, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), operationTimeout)
+	timeout := operationTimeout
+	if len(message.Attachments) != 0 {
+		timeout = transferTimeout
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
 	defer cancel()
 	a, secret, err := s.accountAccess(ctx, c)
 	if err == nil {

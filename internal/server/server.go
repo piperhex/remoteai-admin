@@ -32,7 +32,8 @@ func New(deps *platform.Dependencies) (*gin.Engine, *devices.Runtime, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	router.Use(transportHeaders(), recovery(), guard.Ingress(), platform.RequestBodyParser(), cors())
+	router.Use(transportHeaders(), recovery(), guard.Ingress(),
+		platform.RequestBodyParser("/api/mailbox/accounts/:id/send"), cors())
 	contract, err := platform.LoadContract()
 	if err != nil {
 		return nil, nil, err

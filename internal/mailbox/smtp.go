@@ -18,11 +18,12 @@ import (
 )
 
 type outgoing struct {
-	To        string `json:"to"`
-	Subject   string `json:"subject"`
-	Body      string `json:"body"`
-	HTML      string `json:"html,omitempty"`
-	InReplyTo string `json:"inReplyTo,omitempty"`
+	To          string              `json:"to"`
+	Subject     string              `json:"subject"`
+	Body        string              `json:"body"`
+	HTML        string              `json:"html,omitempty"`
+	InReplyTo   string              `json:"inReplyTo,omitempty"`
+	Attachments outgoingAttachments `json:"attachments,omitempty"`
 }
 
 func validMessageID(value string) bool {
@@ -89,8 +90,12 @@ func composeMessage(from string, recipients []*mail.Address, message outgoing) (
 		}
 		fmt.Fprintf(&buf, "In-Reply-To: %s\r\nReferences: %s\r\n", message.InReplyTo, message.InReplyTo)
 	}
-	if err := writeMailBody(&buf, message); err != nil {
-		return nil, invalid()
+	writeBody := writeMailBody
+	if len(message.Attachments) != 0 {
+		writeBody = writeAttachedBody
+	}
+	if err := writeBody(&buf, message); err != nil {
+		return nil, err
 	}
 	return buf.Bytes(), nil
 }
