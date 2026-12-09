@@ -84,6 +84,20 @@ func (s *service) verifyIMAP(ctx context.Context, a account, credential mailCred
 type folder struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	Role string `json:"role,omitempty"`
+}
+
+func folderRole(item *imap.MailboxInfo) string {
+	if strings.EqualFold(item.Name, "INBOX") {
+		return "inbox"
+	}
+	for _, attribute := range item.Attributes {
+		switch role := strings.ToLower(attribute); role {
+		case `\all`, `\archive`, `\drafts`, `\flagged`, `\important`, `\junk`, `\sent`, `\trash`:
+			return role[1:]
+		}
+	}
+	return ""
 }
 
 func listFolders(c *client.Client) ([]folder, error) {
@@ -99,7 +113,7 @@ func listFolders(c *client.Client) ([]folder, error) {
 		if len(folders) >= folderLimit || !validFolder(item.Name) || noSelect {
 			continue
 		}
-		folders = append(folders, folder{item.Name, item.Name})
+		folders = append(folders, folder{ID: item.Name, Name: item.Name, Role: folderRole(item)})
 	}
 	if err := <-done; err != nil {
 		return nil, unavailable()

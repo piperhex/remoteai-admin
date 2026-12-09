@@ -52,6 +52,22 @@ func testIMAP(t *testing.T) *client.Client {
 	return c
 }
 
+func TestFolderRole(t *testing.T) {
+	for _, tc := range []struct {
+		name, attribute, want string
+	}{
+		{"Inbox", `\HasNoChildren`, "inbox"},
+		{"Gesendet", `\sEnT`, "sent"},
+		{"[Gmail]/Tous les messages", `\All`, "all"},
+		{"Projects/Drafts", `\HasNoChildren`, ""},
+	} {
+		info := &imap.MailboxInfo{Name: tc.name, Attributes: []string{`\Subscribed`, tc.attribute}}
+		if got := folderRole(info); got != tc.want {
+			t.Errorf("folderRole(%q, %q) = %q, want %q", tc.name, tc.attribute, got, tc.want)
+		}
+	}
+}
+
 func TestIMAPFoldersPaginationAndRead(t *testing.T) {
 	c := testIMAP(t)
 	for i := 0; i < int(pageSize)+1; i++ {
