@@ -110,6 +110,39 @@ func TestIMAPFoldersPaginationAndRead(t *testing.T) {
 	}
 }
 
+func TestPreviewPreservesUnreadUntilOpened(t *testing.T) {
+	c := testIMAP(t)
+	for _, subject := range []string{"first", "second"} {
+		msg := "Subject: " + subject + "\r\nContent-Type: text/plain\r\n\r\nbody"
+		if err := c.Append("INBOX", nil, time.Now(), strings.NewReader(msg)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := listMessages(c, "INBOX", "")
+	if err != nil || len(page.Messages) < 2 {
+		t.Fatal(page, err)
+	}
+	for _, row := range page.Messages[:2] {
+		d, err := loadMessage(c, "INBOX", row.ID, true)
+		if err != nil || d.Body != "body" || !d.Unread {
+			t.Fatal(d, err)
+		}
+	}
+	page, err = listMessages(c, "INBOX", "")
+	if err != nil || !page.Messages[0].Unread || !page.Messages[1].Unread {
+		t.Fatal("preview changed IMAP flags", page, err)
+	}
+	for i := 0; i < 2; i++ {
+		if read, err := markMessageRead(c, "INBOX", page.Messages[1].ID); err != nil || !read {
+			t.Fatal(read, err)
+		}
+	}
+	page, err = listMessages(c, "INBOX", "")
+	if err != nil || !page.Messages[0].Unread || page.Messages[1].Unread {
+		t.Fatal("unexpected read flags after opening one preview", page, err)
+	}
+}
+
 func TestTextPartUsesDisplayContent(t *testing.T) {
 	text := &imap.BodyStructure{
 		MIMEType: "text", MIMESubType: "plain", Encoding: "base64", Params: map[string]string{"charset": "GB18030"},

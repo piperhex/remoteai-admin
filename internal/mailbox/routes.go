@@ -26,6 +26,8 @@ func Register(router *gin.Engine, deps *platform.Dependencies) error {
 	r.GET("/accounts/:id/folders", s.imapRequest(accountFolders))
 	r.GET("/accounts/:id/messages", s.imapRequest(s.accountMessages))
 	r.GET("/accounts/:id/messages/:uid", s.imapRequest(accountMessage))
+	r.GET("/accounts/:id/messages/:uid/preview", s.imapRequest(accountMessagePreview))
+	r.POST("/accounts/:id/messages/:uid/read", s.imapRequest(accountMessageRead))
 	const attachmentRoute = "/accounts/:id/messages/:uid/attachments/:part"
 	attachment := s.imapRequest(accountAttachment, transferTimeout)
 	r.GET(attachmentRoute, attachment)
@@ -50,6 +52,15 @@ func (s *service) accountMessages(c *gin.Context, conn *client.Client, source ma
 
 func accountMessage(c *gin.Context, conn *client.Client, _ mailboxSource) (interface{}, error) {
 	return readMessage(conn, c.DefaultQuery("folder", "INBOX"), c.Param("uid"))
+}
+
+func accountMessagePreview(c *gin.Context, conn *client.Client, _ mailboxSource) (interface{}, error) {
+	return loadMessage(conn, c.DefaultQuery("folder", "INBOX"), c.Param("uid"), true)
+}
+
+func accountMessageRead(c *gin.Context, conn *client.Client, _ mailboxSource) (interface{}, error) {
+	read, err := markMessageRead(conn, c.DefaultQuery("folder", "INBOX"), c.Param("uid"))
+	return gin.H{"unread": !read}, err
 }
 
 func decode(c *gin.Context, value interface{}) error {

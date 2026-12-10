@@ -235,15 +235,24 @@ func orderedSummaries(messages map[uint32]summary, ids []uint32) []summary {
 }
 
 func readMessage(c *client.Client, folder, id string) (detail, error) {
-	var d detail
+	return loadMessage(c, folder, id, false)
+}
+
+func selectMessage(c *client.Client, folder, id string, readOnly bool) (*imap.MailboxStatus, uint32, error) {
 	if !validFolder(folder) {
-		return d, invalid()
+		return nil, 0, invalid()
 	}
-	box, err := c.Select(folder, false)
+	box, err := c.Select(folder, readOnly)
 	if err != nil {
-		return d, notFound()
+		return nil, 0, notFound()
 	}
 	uid, err := parseUID(id, box.UidValidity)
+	return box, uid, err
+}
+
+func loadMessage(c *client.Client, folder, id string, preview bool) (detail, error) {
+	var d detail
+	box, uid, err := selectMessage(c, folder, id, preview)
 	if err != nil {
 		return d, err
 	}
@@ -270,13 +279,35 @@ func readMessage(c *client.Client, folder, id string) (detail, error) {
 	d.Body, d.HTML, d.Truncated = body.plain, body.html, body.truncated
 	d.TemplateLayout = d.HTML != ""
 	d.TemplateVersion = templateVersion
-	if d.Unread && !box.ReadOnly {
-		set := new(imap.SeqSet)
-		set.AddNum(m.Uid)
-		err = c.UidStore(set, imap.FormatFlagsOp(imap.AddFlags, true), []interface{}{imap.SeenFlag}, nil)
-		if err == nil {
-			d.Unread = false
-		}
+	if d.Unread && !preview && !box.ReadOnly {
+		d.Unread = storeSeen(c, uid) != nil
 	}
 	return d, nil
+}
+
+func storeSeen(c *client.Client, uid uint32) error {
+	set := new(imap.SeqSet)
+	set.AddNum(uid)
+	return c.UidStore(set, imap.FormatFlagsOp(imap.AddFlags, true), []interface{}{imap.SeenFlag}, nil)
+}
+
+func markMessageRead(c *client.Client, folder, id string) (bool, error) {
+	box, uid, err := selectMessage(c, folder, id, false)
+	if err != nil {
+		return false, err
+	}
+	m, err := fetchOne(c, uid, imap.FetchUid, imap.FetchFlags)
+	if err != nil {
+		return false, err
+	}
+	if slices.ContainsFunc(m.Flags, func(flag string) bool { return strings.EqualFold(flag, imap.SeenFlag) }) {
+		return true, nil
+	}
+	if box.ReadOnly {
+		return false, nil
+	}
+	if err := storeSeen(c, uid); err != nil {
+		return false, unavailable()
+	}
+	return true, nil
 }
