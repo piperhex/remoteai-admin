@@ -1,0 +1,133 @@
+package mailbox
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/piperhex/remoteai-admin/internal/platform"
+	"gorm.io/gorm"
+)
+
+type watch struct {
+	SubscriptionID, MailboxID, Cursor string
+	Due                               time.Time
+}
+
+const prepareWatches = `INSERT INTO mailbox_push_cursors(subscription_id,mailbox_id)
+ SELECT s.id,m.id FROM mailbox_push_subscriptions s JOIN mailbox_accounts m ON m.owner_id=s.owner_id
+ WHERE s.expires_at>now() ON CONFLICT DO NOTHING`
+const claimWatch = `UPDATE mailbox_push_cursors w SET due=now()+interval '2 minutes'
+ FROM (SELECT subscription_id,mailbox_id FROM mailbox_push_cursors WHERE due<=now()
+ ORDER BY due LIMIT 1 FOR UPDATE SKIP LOCKED) j
+ WHERE w.subscription_id=j.subscription_id AND w.mailbox_id=j.mailbox_id RETURNING w.*`
+
+func StartNotifications(deps *platform.Dependencies) func() {
+	s := &service{deps: deps, dialMail: connect}
+	if !s.expoEnabled() && s.webKey() == "" {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var workers sync.WaitGroup
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		for ctx.Err() == nil {
+			db := deps.DB.WithContext(ctx)
+			db.Where("expires_at<=now()").Delete(&pushSubscription{})
+			db.Exec(prepareWatches)
+			if !waitPoll(ctx, 15*time.Second) {
+				return
+			}
+		}
+	}()
+	for range 4 {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for ctx.Err() == nil {
+				var job watch
+				result := deps.DB.WithContext(ctx).Raw(claimWatch).Scan(&job)
+				if result.Error != nil || job.SubscriptionID == "" {
+					if !waitPoll(ctx, 3*time.Second) {
+						return
+					}
+					continue
+				}
+				s.pollWatch(ctx, job)
+			}
+		}()
+	}
+	return func() { cancel(); workers.Wait() }
+}
+func waitPoll(ctx context.Context, duration time.Duration) bool {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+func (s *service) pollWatch(parent context.Context, job watch) {
+	ctx, cancel := context.WithTimeout(parent, operationTimeout)
+	defer cancel()
+	db := s.deps.DB.WithContext(ctx)
+	var sub pushSubscription
+	if db.Where("id=? AND expires_at>now()", job.SubscriptionID).Take(&sub).Error != nil {
+		return
+	}
+	box, err := s.lookup(ctx, sub.OwnerID, job.MailboxID)
+	if err != nil {
+		return
+	}
+	observation := s.observe(ctx, box, map[string]string{box.ID: job.Cursor})
+	if observation.update.Cursor == "" {
+		return
+	}
+	raw, err := s.openSecret(sub.Destination, []byte(sub.OwnerID+":"+sub.ID))
+	var dest pushDestination
+	if err != nil || json.Unmarshal([]byte(raw), &dest) != nil {
+		return
+	}
+	for _, m := range observation.update.Messages {
+		if err := s.deliverWatched(ctx, job, sub, dest, makeNotice(box, sub.Binding, m)); err != nil {
+			return
+		}
+	}
+	db.Table("mailbox_push_cursors").Where("subscription_id=? AND mailbox_id=? AND due=?", sub.ID, box.ID, job.Due).
+		Updates(map[string]interface{}{"cursor": observation.update.Cursor, "due": time.Now().UTC().Add(30 * time.Second)})
+}
+func (s *service) deliverWatched(ctx context.Context, j watch, sub pushSubscription, dest pushDestination, n pushNotice) error {
+	// Serialize delivery with unsubscribe and account replacement. Never store mail text.
+	return s.deps.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var active int
+		err := tx.Raw(`SELECT 1 FROM mailbox_push_subscriptions s JOIN mailbox_push_cursors w ON w.subscription_id=s.id
+   WHERE s.id=? AND s.owner_id=? AND s.binding=? AND s.expires_at>now() AND w.mailbox_id=? AND w.due=?
+   FOR UPDATE OF s,w`, sub.ID, sub.OwnerID, sub.Binding, j.MailboxID, j.Due).Scan(&active).Error
+		if err != nil {
+			return err
+		}
+		if active != 1 {
+			return changed()
+		}
+		err = s.sendPush(ctx, dest, n)
+		if errors.Is(err, errDeviceGone) {
+			return tx.Where("id=?", sub.ID).Delete(&pushSubscription{}).Error
+		}
+		if err != nil {
+			return err
+		}
+		var validity, uid uint32
+		if _, err := fmt.Sscanf(n.Data.ID, "%d.%d", &validity, &uid); err != nil {
+			return err
+		}
+		return tx.Table("mailbox_push_cursors").Where("subscription_id=? AND mailbox_id=?", sub.ID, j.MailboxID).
+			Update("cursor", strconv.FormatUint(uint64(validity), 10)+"."+strconv.FormatUint(uint64(uid)+1, 10)).Error
+	})
+}

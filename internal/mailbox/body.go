@@ -153,7 +153,11 @@ func validPrefix(text string) string {
 }
 
 func decodePart(body io.Reader, part *imap.BodyStructure) (string, bool, error) {
-	reader := io.LimitReader(body, maxEncodedBytes)
+	return decodePartPrefix(body, part, maxEncodedBytes)
+}
+
+func decodePartPrefix(body io.Reader, part *imap.BodyStructure, limit int64) (string, bool, error) {
+	reader := io.LimitReader(body, limit)
 	switch strings.ToLower(part.Encoding) {
 	case "base64":
 		reader = base64.NewDecoder(base64.StdEncoding, reader)
@@ -167,7 +171,7 @@ func decodePart(body io.Reader, part *imap.BodyStructure) (string, bool, error) 
 		}
 	}
 	data, err := io.ReadAll(io.LimitReader(reader, maxBodyBytes+1))
-	truncated := len(data) > maxBodyBytes || part.Size > maxEncodedBytes
+	truncated := len(data) > maxBodyBytes || int64(part.Size) > limit
 	if err != nil && !truncated {
 		return "", false, unavailable()
 	}

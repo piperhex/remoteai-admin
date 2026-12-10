@@ -13,6 +13,7 @@ import (
 	"github.com/piperhex/remoteai-admin/internal/accounts"
 	"github.com/piperhex/remoteai-admin/internal/browserdata"
 	"github.com/piperhex/remoteai-admin/internal/identity"
+	"github.com/piperhex/remoteai-admin/internal/mailbox"
 	"github.com/piperhex/remoteai-admin/internal/migrations"
 	"github.com/piperhex/remoteai-admin/internal/platform"
 	"github.com/piperhex/remoteai-admin/internal/server"
@@ -62,6 +63,8 @@ func run() error {
 	defer stopModels()
 	stopHistory := browserdata.StartHistoryCleanup(deps.DB)
 	defer stopHistory()
+	stopMail := mailbox.StartNotifications(deps)
+	defer stopMail()
 	stopQuota := turnquota.Start(deps)
 	defer stopQuota()
 	return serve(config, server.Handler(router))
