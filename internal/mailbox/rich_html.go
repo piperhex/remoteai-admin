@@ -19,14 +19,19 @@ var hiddenTags = strings.Fields("head script style template noscript iframe fram
 
 type renderedMail struct {
 	markup, plain strings.Builder
+	received      bool
 }
 
 func renderMailHTML(source string) (markup, plain string) {
+	return renderMail(source, false)
+}
+
+func renderMail(source string, received bool) (markup, plain string) {
 	doc, err := xhtml.Parse(strings.NewReader(source))
 	if err != nil {
 		return "", htmlText(source)
 	}
-	var rendered renderedMail
+	rendered := renderedMail{received: received}
 	rendered.node(doc)
 	return rendered.markup.String(), strings.TrimSpace(rendered.plain.String())
 }
@@ -46,21 +51,36 @@ func (r *renderedMail) node(n *xhtml.Node) {
 		return
 	}
 	if n.Data == "img" {
-		r.text(nodeAttr(n, "alt"))
+		alt := nodeAttr(n, "alt")
+		if src := mailImageSource(nodeAttr(n, "src")); r.received && src != "" && !pixelImage(n) {
+			r.markup.WriteString(`<img src="` + html.EscapeString(src) + `" alt="` + html.EscapeString(alt) + `"` + layoutAttributes(n) + ">")
+			r.plain.WriteString(alt)
+		} else {
+			r.text(alt)
+		}
 		return
 	}
 	tag := n.Data
-	if !slices.Contains(mailTags, tag) {
+	attrs := safeAttributes(n)
+	if r.received {
+		attrs += layoutAttributes(n)
+	}
+	if r.received && tag == "body" && attrs != "" {
+		tag = "div"
+	} else if !slices.Contains(mailTags, tag) && !(r.received && (tag == "center" || tag == "font")) {
 		tag = ""
 	}
 	if tag != "" {
-		r.markup.WriteString("<" + tag + safeAttributes(n) + ">")
+		r.markup.WriteString("<" + tag + attrs + ">")
 	}
 	if tag == "br" || tag == "hr" {
 		r.plain.WriteByte('\n')
 		return
 	}
-	format := inlineFormatting(nodeAttr(n, "style"))
+	var format []string
+	if !r.received {
+		format = inlineFormatting(nodeAttr(n, "style"))
+	}
 	for _, style := range format {
 		r.markup.WriteString("<" + style + ">")
 	}

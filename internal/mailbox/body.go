@@ -135,7 +135,7 @@ func (b *bodyAlternatives) accept(msg *imap.Message, request partFetch) {
 		b.plain = content
 		return
 	}
-	b.html, b.fallback = renderMailHTML(content)
+	b.html, b.fallback = renderMail(content, true)
 	if len(b.html) > maxBodyBytes {
 		b.html = ""
 		b.truncated = true

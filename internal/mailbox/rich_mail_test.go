@@ -114,7 +114,8 @@ func TestRichMailAllowlistAndPlainFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := readMessage(c, "INBOX", page.Messages[0].ID)
-	if err != nil || got.Body != plain || got.HTML != html {
+	received, _ := renderMail(source, true)
+	if err != nil || got.Body != plain || got.HTML != received || !got.TemplateLayout {
 		t.Fatal(got, err)
 	}
 }
