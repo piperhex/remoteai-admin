@@ -2,8 +2,6 @@ package mailbox
 
 import (
 	"context"
-	"slices"
-	"strings"
 
 	"github.com/emersion/go-imap"
 	imid "github.com/emersion/go-imap-id"
@@ -79,53 +77,4 @@ func (s *service) verifyIMAP(ctx context.Context, a account, credential mailCred
 		closeConn()
 	}
 	return err
-}
-
-type folder struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Role string `json:"role,omitempty"`
-}
-
-func folderRole(item *imap.MailboxInfo) string {
-	if strings.EqualFold(item.Name, "INBOX") {
-		return "inbox"
-	}
-	for _, attribute := range item.Attributes {
-		switch role := strings.ToLower(attribute); role {
-		case `\all`, `\archive`, `\drafts`, `\flagged`, `\important`, `\junk`, `\sent`, `\trash`:
-			return role[1:]
-		}
-	}
-	return ""
-}
-
-func listFolders(c *client.Client) ([]folder, error) {
-	const folderLimit = 1024
-	ch := make(chan *imap.MailboxInfo, 8)
-	done := make(chan error, 1)
-	go func() { done <- c.List("", "*", ch) }()
-	folders := []folder{}
-	for item := range ch {
-		noSelect := slices.ContainsFunc(item.Attributes, func(attribute string) bool {
-			return strings.EqualFold(attribute, imap.NoSelectAttr)
-		})
-		if len(folders) >= folderLimit || !validFolder(item.Name) || noSelect {
-			continue
-		}
-		folders = append(folders, folder{ID: item.Name, Name: item.Name, Role: folderRole(item)})
-	}
-	if err := <-done; err != nil {
-		return nil, unavailable()
-	}
-	slices.SortFunc(folders, func(a, b folder) int {
-		if strings.EqualFold(a.ID, "INBOX") && !strings.EqualFold(b.ID, "INBOX") {
-			return -1
-		}
-		if strings.EqualFold(b.ID, "INBOX") && !strings.EqualFold(a.ID, "INBOX") {
-			return 1
-		}
-		return strings.Compare(a.Name, b.Name)
-	})
-	return folders, nil
 }

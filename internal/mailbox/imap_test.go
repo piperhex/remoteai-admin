@@ -78,8 +78,12 @@ func TestIMAPFoldersPaginationAndRead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := c.Create("Drafts"); err != nil {
+		t.Fatal(err)
+	}
 	folders, err := listFolders(c)
-	if err != nil || len(folders) != 1 || folders[0].ID != "INBOX" {
+	if err != nil || len(folders) != 2 || folders[0].ID != "INBOX" || folders[0].Total == nil ||
+		*folders[0].Total != pageSize+2 || folders[1].Total == nil || *folders[1].Total != 0 {
 		t.Fatal(folders, err)
 	}
 	first, err := listMessages(c, "INBOX", "")
