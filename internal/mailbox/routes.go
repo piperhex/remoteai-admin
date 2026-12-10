@@ -17,6 +17,7 @@ func Register(router *gin.Engine, deps *platform.Dependencies) error {
 	s := &service{deps: deps, dialMail: connect}
 	r := router.Group("/api/mailbox", func(c *gin.Context) { c.Header("Cache-Control", "no-store") }, deps.RequireAuth())
 	r.GET("/accounts", s.accounts)
+	r.GET("/unread", s.unread)
 	r.POST("/accounts", s.connectAccount)
 	r.DELETE("/accounts/:id", s.disconnect)
 	r.GET("/accounts/:id/folders", s.imapRequest(accountFolders))
