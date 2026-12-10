@@ -136,6 +136,37 @@ func TestOnlyDisplayMIMEPartsAreSelected(t *testing.T) {
 	}
 }
 
+func TestBodyRequestsFromIMAPMultipartSubtypes(t *testing.T) {
+	leaf := func(subtype, id string) []interface{} {
+		return (&imap.BodyStructure{MIMEType: "text", MIMESubType: subtype, Id: id, Encoding: "7BIT"}).Format()
+	}
+	plain, html := leaf("plain", ""), leaf("html", "<letter>")
+	for _, test := range []struct {
+		name   string
+		fields []interface{}
+		paths  [][]int
+	}{
+		{"alternative", []interface{}{plain, html, "ALTERNATIVE"}, [][]int{{1}, {2}}},
+		{"related root", []interface{}{plain, html, "ReLaTeD", []interface{}{"START", "<letter>"}}, [][]int{{2}}},
+		{"mixed", []interface{}{plain, html, "MIXED"}, [][]int{{1}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var structure imap.BodyStructure
+			if err := structure.Parse(test.fields); err != nil {
+				t.Fatal(err)
+			}
+			requests, _ := bodyRequests(&structure)
+			var paths [][]int
+			for _, request := range requests {
+				paths = append(paths, request.section.Path)
+			}
+			if !reflect.DeepEqual(paths, test.paths) {
+				t.Fatalf("body sections %v, want %v", paths, test.paths)
+			}
+		})
+	}
+}
+
 func TestSendRequestAccommodatesBothFullSizeAlternatives(t *testing.T) {
 	msg := outgoing{Body: strings.Repeat("<", maxBodyBytes), HTML: strings.Repeat("<br>", maxBodyBytes/4)}
 	b, err := json.Marshal(msg)

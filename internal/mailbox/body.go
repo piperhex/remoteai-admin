@@ -28,9 +28,11 @@ func bodyParts(p *imap.BodyStructure, path []int) displayParts {
 		return parts
 	}
 	if p.MIMEType == "multipart" {
+		// IMAP servers can use any case. go-imap preserves it for multipart subtypes.
+		subtype := strings.ToLower(p.MIMESubType)
 		relatedID := strings.Trim(p.Params["start"], "<>")
 		for i, child := range p.Parts {
-			if p.MIMESubType == "related" && relatedID != "" && strings.Trim(child.Id, "<>") != relatedID {
+			if subtype == "related" && relatedID != "" && strings.Trim(child.Id, "<>") != relatedID {
 				continue
 			}
 			part := bodyParts(child, append(path[:len(path):len(path)], i+1))
@@ -40,7 +42,7 @@ func bodyParts(p *imap.BodyStructure, path []int) displayParts {
 			if part.html.part != nil {
 				parts.html = part.html
 			}
-			if p.MIMESubType != "alternative" && (parts.plain.part != nil || parts.html.part != nil) {
+			if subtype != "alternative" && (parts.plain.part != nil || parts.html.part != nil) {
 				break
 			}
 		}

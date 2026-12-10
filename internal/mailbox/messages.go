@@ -269,9 +269,7 @@ func readMessage(c *client.Client, folder, id string) (detail, error) {
 	}
 	d.Body, d.HTML, d.Truncated = body.plain, body.html, body.truncated
 	d.TemplateLayout = d.HTML != ""
-	if d.TemplateLayout {
-		d.TemplateVersion = templateVersion
-	}
+	d.TemplateVersion = templateVersion
 	if d.Unread && !box.ReadOnly {
 		set := new(imap.SeqSet)
 		set.AddNum(m.Uid)

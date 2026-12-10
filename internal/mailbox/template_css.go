@@ -13,7 +13,7 @@ import (
 )
 
 const maxTemplateRules = 256
-const templateVersion = 2
+const templateVersion = 3
 
 var classList = regexp.MustCompile(`^[a-zA-Z0-9_ -]+$`)
 var classSelector = regexp.MustCompile(`^\.([a-zA-Z_][a-zA-Z0-9_-]{0,63})$`)
