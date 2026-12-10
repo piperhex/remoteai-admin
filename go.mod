@@ -20,6 +20,7 @@ require (
 	github.com/joho/godotenv v1.5.1
 	github.com/pion/stun/v3 v3.1.7
 	github.com/redis/go-redis/v9 v9.17.3
+	github.com/tdewolff/parse/v2 v2.8.10
 	golang.org/x/crypto v0.48.0
 	golang.org/x/net v0.51.0
 	golang.org/x/sync v0.19.0

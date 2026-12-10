@@ -34,6 +34,7 @@ type detail struct {
 	Body              string           `json:"body"`
 	HTML              string           `json:"html,omitempty"`
 	TemplateLayout    bool             `json:"templateLayout,omitempty"`
+	TemplateVersion   int              `json:"templateVersion,omitempty"`
 	Truncated         bool             `json:"truncated"`
 }
 
@@ -268,6 +269,9 @@ func readMessage(c *client.Client, folder, id string) (detail, error) {
 	}
 	d.Body, d.HTML, d.Truncated = body.plain, body.html, body.truncated
 	d.TemplateLayout = d.HTML != ""
+	if d.TemplateLayout {
+		d.TemplateVersion = templateVersion
+	}
 	if d.Unread && !box.ReadOnly {
 		set := new(imap.SeqSet)
 		set.AddNum(m.Uid)

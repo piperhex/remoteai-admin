@@ -12,7 +12,7 @@ import (
 	xhtml "golang.org/x/net/html"
 )
 
-// Only visual properties with literal values enter the reader. In particular, CSS cannot load resources.
+// The only resource-bearing properties accepted by the reader are validated image backgrounds.
 var templateProperty = regexp.MustCompile(`^(background(-color)?|color|width|max-width|height|padding(-(top|right|bottom|left))?|margin(-(top|right|bottom|left))?|border(-(top|right|bottom|left))?(-(width|color|style))?|border-(collapse|spacing|radius)|text-(align|decoration|transform)|vertical-align|font-(size|family|style|weight)|line-height|letter-spacing|display|table-layout)$`)
 var templateLiteral = regexp.MustCompile(`^[a-zA-Z0-9#.,% '"\p{Han}-]{1,160}$`)
 var templateRGB = regexp.MustCompile(`(?i)^rgba?\([0-9.,% ]{1,60}\)$`)
@@ -20,19 +20,7 @@ var templateDimension = regexp.MustCompile(`^[0-9]{1,4}(\.[0-9]{1,2})?%?$`)
 var rasterData = regexp.MustCompile(`(?i)^data:image/(png|jpeg|gif|webp);base64,[a-z0-9+/]+=*$`)
 
 func templateStyle(value string) string {
-	var styles []string
-	for decl := range strings.SplitSeq(value, ";") {
-		key, val, ok := strings.Cut(decl, ":")
-		key, val = strings.ToLower(strings.TrimSpace(key)), strings.TrimSpace(val)
-		if !ok || !templateProperty.MatchString(key) || !(templateLiteral.MatchString(val) || templateRGB.MatchString(val)) {
-			continue
-		}
-		if key == "background" {
-			key = "background-color"
-		}
-		styles = append(styles, key+":"+val)
-	}
-	return strings.Join(styles, ";")
+	return strings.Join(readTemplateCSS(value, true).inline, ";")
 }
 
 func layoutAttributes(n *xhtml.Node) string {
@@ -42,7 +30,16 @@ func layoutAttributes(n *xhtml.Node) string {
 			continue
 		}
 		value := strings.TrimSpace(a.Val)
+		name := a.Key
 		switch a.Key {
+		case "class":
+			name = "data-mail-class"
+			value = strings.Join(strings.FieldsFunc(value, unicode.IsSpace), " ")
+			if len(value) > 256 || !classList.MatchString(value) {
+				continue
+			}
+		case "background":
+			value = mailImageSource(value)
 		case "style":
 			value = templateStyle(value)
 		case "width", "height", "cellpadding", "cellspacing", "border", "size":
@@ -61,7 +58,7 @@ func layoutAttributes(n *xhtml.Node) string {
 			continue
 		}
 		if value != "" {
-			out.WriteString(" " + a.Key + `="` + html.EscapeString(value) + `"`)
+			out.WriteString(" " + name + `="` + html.EscapeString(value) + `"`)
 		}
 	}
 	return out.String()

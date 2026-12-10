@@ -33,7 +33,11 @@ func renderMail(source string, received bool) (markup, plain string) {
 	}
 	rendered := renderedMail{received: received}
 	rendered.node(doc)
-	return rendered.markup.String(), strings.TrimSpace(rendered.plain.String())
+	markup = rendered.markup.String()
+	if received {
+		markup = wrapTemplateStyles(doc, markup)
+	}
+	return markup, strings.TrimSpace(rendered.plain.String())
 }
 
 func (r *renderedMail) text(text string) {
