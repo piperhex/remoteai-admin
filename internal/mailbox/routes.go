@@ -34,6 +34,7 @@ func Register(router *gin.Engine, deps *platform.Dependencies) error {
 	r.GET(attachmentRoute, attachment)
 	r.HEAD(attachmentRoute, attachment)
 	r.POST("/accounts/:id/send", s.send)
+	r.POST("/accounts/:id/read-all", s.markInboxRead)
 	s.registerOAuth(router, r)
 	s.registerAdminSettings(router)
 	return nil

@@ -38,14 +38,16 @@ func (s *service) observe(ctx context.Context, a account, after map[string]strin
 		return observation{}
 	}
 	var result observation
+	cut := a.cutoff(credential.orderScope(a.ID))
 	if after != nil {
-		result.update, _ = arrivals(conn, status, after[a.ID])
+		result.update, _ = arrivals(conn, status, after[a.ID], cut)
 	}
-	if _, ok := status.Items[imap.StatusUnseen]; ok {
-		result.count = &status.Unseen
-	}
+	result.count = cut.unreadCount(conn, status)
 	if status.UidValidity != 0 && status.UidNext != 0 {
 		result.version = fmt.Sprintf("%d.%d.%d.%d", status.UidValidity, status.UidNext, status.Messages, status.Unseen)
+		if !cut.before.IsZero() {
+			result.version += fmt.Sprintf(".%d", cut.before.UnixMicro())
+		}
 	}
 	return result
 }

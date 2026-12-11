@@ -67,6 +67,15 @@ func databaseFixture(t *testing.T) *service {
 			t.Fatal(err)
 		}
 	}
+	upgrade, err := os.ReadFile("../../sql/20261211-mailbox-read-cutoff.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := db.Exec(string(upgrade)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	key := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("t", 32)))
 	return &service{deps: &platform.Dependencies{DB: db, Config: platform.Config{"MAILBOX_ENCRYPTION_KEY": key}}}
 }
@@ -131,7 +140,7 @@ func testAccountRoutes(t *testing.T, s *service, owner, other string, a account)
 		t.Fatal(err)
 	}
 	request := func(user, method, path string) (int, string) {
-		req := httptest.NewRequest(method, "/api/mailbox/accounts"+path, nil)
+		req := httptest.NewRequest(method, "/api/mailbox/accounts"+path, strings.NewReader("{}"))
 		req.Header.Set("X-Test-User", user)
 		res := httptest.NewRecorder()
 		r.ServeHTTP(res, req)
@@ -142,6 +151,12 @@ func testAccountRoutes(t *testing.T, s *service, owner, other string, a account)
 	}
 	if code, result := request(other, http.MethodGet, ""); code != 200 || strings.Contains(result, a.Email) {
 		t.Fatal(code, result)
+	}
+	if code, _ := request("", http.MethodPost, "/"+a.ID+"/read-all"); code != 401 {
+		t.Fatal(code)
+	}
+	if code, _ := request(other, http.MethodPost, "/"+a.ID+"/read-all"); code != 404 {
+		t.Fatal(code)
 	}
 	if code, _ := request(other, http.MethodDelete, "/"+a.ID); code != 404 {
 		t.Fatal(code)

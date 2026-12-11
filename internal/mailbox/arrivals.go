@@ -29,12 +29,15 @@ func compact(value string, limit int) string {
 }
 
 // A cursor contains the first UID not yet examined, including across deletions and reconnects.
-func arrivals(c *client.Client, status *imap.MailboxStatus, previous string) (inboxUpdate, error) {
+func arrivals(c *client.Client, status *imap.MailboxStatus, previous string, cut readCutoff) (inboxUpdate, error) {
 	if status.UidValidity == 0 || status.UidNext == 0 {
 		return inboxUpdate{}, unavailable()
 	}
 	result := inboxUpdate{Cursor: fmt.Sprintf("%d.%d", status.UidValidity, status.UidNext)}
 	first, err := parseUID(previous, status.UidValidity)
+	if floor, e := parseUID(cut.cursor, status.UidValidity); e == nil {
+		first = max(first, floor)
+	}
 	if err != nil || first >= status.UidNext {
 		return result, nil
 	}
@@ -59,12 +62,12 @@ func arrivals(c *client.Client, status *imap.MailboxStatus, previous string) (in
 		if uid < first || uid >= status.UidNext {
 			continue
 		}
-		msg, err := fetchOne(c, uid, imap.FetchUid, imap.FetchEnvelope, imap.FetchBodyStructure, imap.FetchFlags)
+		msg, err := fetchOne(c, uid, imap.FetchUid, imap.FetchEnvelope, imap.FetchBodyStructure, imap.FetchFlags, imap.FetchInternalDate)
 		if err != nil {
 			return inboxUpdate{}, err
 		}
 		row := messageSummary(msg, status.UidValidity)
-		if !row.Unread {
+		if !row.Unread || cut.covers(row.ID, msg.InternalDate) {
 			continue
 		}
 		preview, err := mailPreview(c, msg)

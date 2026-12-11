@@ -21,7 +21,7 @@ func TestMailArrivalsUseUIDEvenWhenUnreadCountDoesNotChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	initial := status()
-	seen, e := arrivals(c, initial, "")
+	seen, e := arrivals(c, initial, "", readCutoff{})
 	if e != nil || len(seen.Messages) != 0 || seen.Cursor == "" {
 		t.Fatal(seen, e)
 	}
@@ -41,7 +41,7 @@ func TestMailArrivalsUseUIDEvenWhenUnreadCountDoesNotChange(t *testing.T) {
 	if initial.Unseen != before.Unseen {
 		t.Fatalf("fixture unread changed from %d to %d", initial.Unseen, before.Unseen)
 	}
-	update, err := arrivals(c, before, seen.Cursor)
+	update, err := arrivals(c, before, seen.Cursor, readCutoff{})
 	if err != nil || len(update.Messages) != 1 || update.Messages[0].Preview != "Meet at three" ||
 		update.Messages[0].Subject != "Agenda" {
 		t.Fatal(update, err)
@@ -50,7 +50,7 @@ func TestMailArrivalsUseUIDEvenWhenUnreadCountDoesNotChange(t *testing.T) {
 		t.Fatal("preview marked message read")
 	}
 	for _, cursor := range []string{update.Cursor, "999.1"} {
-		next, e := arrivals(c, status(), cursor)
+		next, e := arrivals(c, status(), cursor, readCutoff{})
 		if e != nil || len(next.Messages) != 0 {
 			t.Fatal(cursor, next, e)
 		}

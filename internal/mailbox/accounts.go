@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/piperhex/remoteai-admin/internal/platform"
@@ -14,11 +15,14 @@ import (
 const maxAccounts = 32
 
 type account struct {
-	ID              string `gorm:"primaryKey" json:"id"`
-	OwnerID         string `json:"-"`
-	Provider        string `json:"provider"`
-	Email           string `json:"email"`
-	EncryptedSecret string `json:"-"`
+	ID              string    `gorm:"primaryKey" json:"id"`
+	OwnerID         string    `json:"-"`
+	Provider        string    `json:"provider"`
+	Email           string    `json:"email"`
+	EncryptedSecret string    `json:"-"`
+	ReadBefore      time.Time `gorm:"->" json:"-"`
+	ReadCursor      string    `gorm:"->" json:"-"`
+	ReadSource      string    `gorm:"->" json:"-"`
 }
 
 func (account) TableName() string { return "mailbox_accounts" }
