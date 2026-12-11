@@ -18,6 +18,7 @@ func Register(router *gin.Engine, deps *platform.Dependencies) error {
 	r := router.Group("/api/mailbox", func(c *gin.Context) { c.Header("Cache-Control", "no-store") }, deps.RequireAuth())
 	r.GET("/accounts", s.accounts)
 	r.GET("/unread", s.unread)
+	r.POST("/settings", s.savePreferences)
 	r.GET("/notifications", s.pushSettings)
 	r.POST("/notifications", s.subscribePush)
 	r.DELETE("/notifications", s.unsubscribePush)

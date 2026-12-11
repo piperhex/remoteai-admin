@@ -20,11 +20,11 @@ func TestInboxUnreadUsesProviderTotalWithoutOpeningMessages(t *testing.T) {
 		lines := bufio.NewScanner(peer)
 		for lines.Scan() {
 			tag, command, _ := strings.Cut(lines.Text(), " ")
-			if command != "STATUS INBOX (UNSEEN)" {
+			if command != "STATUS INBOX (UNSEEN UIDVALIDITY UIDNEXT MESSAGES)" {
 				fmt.Fprintf(peer, "%s BAD unexpected command\r\n", tag)
 				continue
 			}
-			fmt.Fprintf(peer, "* STATUS INBOX (UNSEEN 107)\r\n%s OK done\r\n", tag)
+			fmt.Fprintf(peer, "* STATUS INBOX (UNSEEN 107 UIDVALIDITY 3 UIDNEXT 201 MESSAGES 190)\r\n%s OK done\r\n", tag)
 		}
 	}()
 	conn, err := client.New(local)
@@ -32,8 +32,8 @@ func TestInboxUnreadUsesProviderTotalWithoutOpeningMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn.Timeout = 3 * time.Second
-	count, err := inboxUnread(conn)
-	if err != nil || count == nil || *count != 107 {
-		t.Fatal("full inbox status", count, err)
+	status, err := inboxStatus(conn)
+	if err != nil || status.Unseen != 107 || status.UidNext != 201 {
+		t.Fatal("full inbox status", status, err)
 	}
 }

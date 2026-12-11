@@ -125,6 +125,9 @@ var mailboxAccountsSchema string
 //go:embed 040_mailbox_push.sql
 var mailboxPushSchema string
 
+//go:embed 041_mailbox_preferences.sql
+var mailboxPreferencesSchema string
+
 // InitializeEmpty never changes existing tables, constraints, indexes, or customer data.
 // Existing deployments continue to apply the versioned sql migrations.
 func InitializeEmpty(db *gorm.DB) error {
@@ -255,6 +258,9 @@ func InitializeEmpty(db *gorm.DB) error {
 		if err := tx.Exec(mailboxAccountsSchema).Error; err != nil {
 			return err
 		}
-		return tx.Exec(mailboxPushSchema).Error
+		if err := tx.Exec(mailboxPushSchema).Error; err != nil {
+			return err
+		}
+		return tx.Exec(mailboxPreferencesSchema).Error
 	})
 }

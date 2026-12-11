@@ -866,7 +866,8 @@ pool / per-user quota 8, avoiding capacity or user-quota interference. Media bil
 
 ### 新邮件后台通知
 
-对已有数据库执行 `sql/20261210-mailbox-push.sql`。服务端约每 30 秒检查已订阅的收件箱，首次检查建立起点。
+升级已有数据库时，依次执行 `sql/20261210-mailbox-push.sql` 和 `sql/20261211-mailbox-preferences.sql`。
+服务端默认每 10 秒检查已订阅的收件箱，首次检查建立起点。用户在邮箱设置中保存的刷新间隔也适用于后台通知。
 通知包含发件人、主题和最多 160 个字符的正文预览。服务端只持久保存投递进度和加密的设备订阅信息。
 
 - Android 使用应用的后台连接和系统通知权限。将应用切到后台后可以继续收信，系统强制停止应用会中断连接。

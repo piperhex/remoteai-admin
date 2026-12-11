@@ -3,6 +3,7 @@ package mailbox
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/emersion/go-imap"
 	"github.com/emersion/go-imap/client"
@@ -11,20 +12,15 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-func inboxUnread(conn *client.Client) (*uint32, error) {
-	status, err := conn.Status("INBOX", []imap.StatusItem{imap.StatusUnseen})
-	if err != nil {
-		return nil, err
-	}
-	if _, ok := status.Items[imap.StatusUnseen]; !ok {
-		return nil, unavailable()
-	}
-	return &status.Unseen, nil
+func inboxStatus(conn *client.Client) (*imap.MailboxStatus, error) {
+	return conn.Status("INBOX", []imap.StatusItem{imap.StatusUnseen, imap.StatusUidValidity, imap.StatusUidNext,
+		imap.StatusMessages})
 }
 
 type observation struct {
-	count  *uint32
-	update inboxUpdate
+	count   *uint32
+	update  inboxUpdate
+	version string
 }
 
 func (s *service) observe(ctx context.Context, a account, after map[string]string) observation {
@@ -37,20 +33,21 @@ func (s *service) observe(ctx context.Context, a account, after map[string]strin
 		return observation{}
 	}
 	defer closeConn()
-	if after == nil {
-		count, _ := inboxUnread(conn)
-		return observation{count: count}
-	}
-	status, err := conn.Status("INBOX", []imap.StatusItem{imap.StatusUnseen, imap.StatusUidNext, imap.StatusUidValidity})
+	status, err := inboxStatus(conn)
 	if err != nil {
 		return observation{}
 	}
-	update, _ := arrivals(conn, status, after[a.ID])
-	var count *uint32
-	if _, ok := status.Items[imap.StatusUnseen]; ok {
-		count = &status.Unseen
+	var result observation
+	if after != nil {
+		result.update, _ = arrivals(conn, status, after[a.ID])
 	}
-	return observation{count, update}
+	if _, ok := status.Items[imap.StatusUnseen]; ok {
+		result.count = &status.Unseen
+	}
+	if status.UidValidity != 0 && status.UidNext != 0 {
+		result.version = fmt.Sprintf("%d.%d.%d.%d", status.UidValidity, status.UidNext, status.Messages, status.Unseen)
+	}
+	return result
 }
 
 func (s *service) unread(c *gin.Context) {
@@ -84,15 +81,20 @@ func (s *service) unread(c *gin.Context) {
 	_ = workers.Wait()
 	counts := make(map[string]*uint32, len(accounts))
 	updates := map[string]inboxUpdate{}
+	versions := map[string]string{}
 	for i, a := range accounts {
 		counts[a.ID] = results[i].count
+		versions[a.ID] = results[i].version
 		if results[i].update.Cursor != "" {
 			updates[a.ID] = results[i].update
 		}
 	}
-	data := gin.H{"counts": counts}
+	var seconds int
+	err = s.deps.DB.WithContext(c.Request.Context()).Raw("SELECT "+refreshSecondsSQL,
+		platform.User(c).ID, defaultRefreshSeconds).Scan(&seconds).Error
+	data := gin.H{"counts": counts, "versions": versions, "refreshSeconds": seconds}
 	if after != nil {
 		data["updates"] = updates
 	}
-	platform.Respond(c, data, nil)
+	platform.Respond(c, data, err)
 }

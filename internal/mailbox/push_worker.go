@@ -37,7 +37,7 @@ func StartNotifications(deps *platform.Dependencies) func() {
 			if err == nil && settings.publicKey() != "" {
 				break
 			}
-			if !waitPoll(ctx, 15*time.Second) {
+			if !waitPoll(ctx, defaultRefreshSeconds*time.Second) {
 				return
 			}
 		}
@@ -55,7 +55,7 @@ func (s *service) runPushWorkers(ctx context.Context) {
 			db := s.deps.DB.WithContext(ctx)
 			db.Where("expires_at<=now()").Delete(&pushSubscription{})
 			db.Exec(prepareWatches)
-			if !waitPoll(ctx, 15*time.Second) {
+			if !waitPoll(ctx, defaultRefreshSeconds*time.Second) {
 				return
 			}
 		}
@@ -115,8 +115,14 @@ func (s *service) pollWatch(parent context.Context, job watch) {
 			return
 		}
 	}
-	db.Table("mailbox_push_cursors").Where("subscription_id=? AND mailbox_id=? AND due=?", sub.ID, box.ID, job.Due).
-		Updates(map[string]interface{}{"cursor": observation.update.Cursor, "due": time.Now().UTC().Add(30 * time.Second)})
+	completeWatch(db, job, sub.OwnerID, observation.update.Cursor)
+}
+
+func completeWatch(db *gorm.DB, job watch, owner, cursor string) error {
+	return db.Table("mailbox_push_cursors").
+		Where("subscription_id=? AND mailbox_id=? AND due=?", job.SubscriptionID, job.MailboxID, job.Due).
+		Updates(map[string]interface{}{"cursor": cursor,
+			"due": gorm.Expr("now()+make_interval(secs => "+refreshSecondsSQL+")", owner, defaultRefreshSeconds)}).Error
 }
 func (s *service) deliverWatched(ctx context.Context, j watch, sub pushSubscription, dest pushDestination, n pushNotice) error {
 	// Serialize delivery with unsubscribe and account replacement. Never store mail text.
