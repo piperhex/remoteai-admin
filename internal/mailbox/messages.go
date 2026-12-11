@@ -22,6 +22,7 @@ type summary struct {
 	Unread  bool   `json:"unread"`
 }
 type messagePage struct {
+	Source   string    `json:"source,omitempty"`
 	Messages []summary `json:"messages"`
 	Next     string    `json:"next"`
 	Total    uint32    `json:"total"`

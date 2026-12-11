@@ -44,10 +44,25 @@ func accountFolders(_ *gin.Context, conn *client.Client, _ mailboxSource) (inter
 }
 
 func (s *service) accountMessages(c *gin.Context, conn *client.Client, source mailboxSource) (interface{}, error) {
-	return s.mailPage(conn, source.scope, listRequest{
+	request := listRequest{
 		folder: c.DefaultQuery("folder", "INBOX"), before: c.Query("before"), query: c.Query("q"),
 		byDate: c.Query("order") == "date", imapHost: source.host,
-	})
+	}
+	tag := sourceTag(source.scope)
+	var known knownRows
+	if c.Query("source") == tag {
+		known = parseKnown(c.Query("known"))
+	}
+	if len(known.ids) > 0 && request.query == "" && !request.byDate {
+		result, err := incrementalFolder(conn, request, known)
+		return taggedPage(result, tag), err
+	}
+	page, err := s.mailPage(conn, source.scope, request)
+	if err != nil || len(known.ids) == 0 {
+		page.Source = tag
+		return page, err
+	}
+	return taggedPage(compactPage(page, known), tag), nil
 }
 
 func accountMessage(c *gin.Context, conn *client.Client, _ mailboxSource) (interface{}, error) {
