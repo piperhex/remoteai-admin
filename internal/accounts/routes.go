@@ -16,6 +16,7 @@ func Register(router *gin.Engine, deps *platform.Dependencies) error {
 	s.registerAntigravitySettings(router)
 	sync := router.Group("/sync", deps.RequireAuth())
 	s.registerSync(sync)
+	sync.PUT("/mind-map", noStore, endpoint(s.mindMap))
 	s.registerOfficialUsage(router.Group("/official-usage", deps.RequireAuth()),
 		deps.RequirePermissions("self.accounts.read"))
 	s.registerAdmin(router.Group("/admin/api", deps.RequireAuth()))

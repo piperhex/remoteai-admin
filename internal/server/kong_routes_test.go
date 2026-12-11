@@ -100,7 +100,7 @@ func TestKongRouteAuthenticationBoundaries(t *testing.T) {
 	services := readKongServices(t)
 	for _, path := range []string{"/admin/api/lounge/users/example", "/admin/api/lounge/presence", "/lounge/ticket",
 		"/browser-profiles", "/sync/accounts", "/sync/ssh-profiles", "/sync/ssh-profiles/import",
-		"/sync/ssh-profiles/example/credentials",
+		"/sync/ssh-profiles/example/credentials", "/sync/mind-map",
 		"/api/mailbox/providers", "/api/mailbox/unread", "/api/mailbox/settings", "/api/mailbox/notifications",
 		"/api/mailbox/accounts", "/api/mailbox/accounts/example/messages",
 		"/api/mailbox/accounts/example/messages/1.2/attachments/2.1",
