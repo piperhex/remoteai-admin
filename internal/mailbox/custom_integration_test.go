@@ -173,6 +173,14 @@ func TestCustomMailboxConnectionAndSubmission(t *testing.T) {
 	}
 	bad := &mailServers{"imap.example.com", imapTLS, "smtp.example.com", smtpTLS}
 	fixture.rejectSMTP.Store(true)
+	if w := post("/accounts/"+stableID+"/send", outgoing{To: "failed@example.org"}); w.Code == 201 {
+		t.Fatal("failed SMTP send was accepted")
+	}
+	var history []recipient
+	if err := s.deps.DB.Table("mailbox_recipients").Where("owner_id = ?", owner).Find(&history).Error; err != nil ||
+		len(history) != 1 || history[0].Email != "recipient@example.org" {
+		t.Fatal("expected only the successfully delivered recipient", history, err)
+	}
 	if w := post("/accounts", credentials{"other", customEmail, appPassword, customPassword, bad}); w.Code != 422 {
 		t.Fatal("failed SMTP authentication was accepted", w.Code)
 	}

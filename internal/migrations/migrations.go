@@ -134,6 +134,9 @@ var mailboxReadCutoffSchema string
 //go:embed 043_mind_maps.sql
 var mindMapSchema string
 
+//go:embed 044_mailbox_recipients.sql
+var mailboxRecipientsSchema string
+
 // InitializeEmpty never changes existing tables, constraints, indexes, or customer data.
 // Existing deployments continue to apply the versioned sql migrations.
 func InitializeEmpty(db *gorm.DB) error {
@@ -273,6 +276,9 @@ func InitializeEmpty(db *gorm.DB) error {
 		if err := tx.Exec(mailboxReadCutoffSchema).Error; err != nil {
 			return err
 		}
-		return tx.Exec(mindMapSchema).Error
+		if err := tx.Exec(mindMapSchema).Error; err != nil {
+			return err
+		}
+		return tx.Exec(mailboxRecipientsSchema).Error
 	})
 }

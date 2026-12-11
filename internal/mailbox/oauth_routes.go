@@ -44,7 +44,7 @@ func (s *service) listProviders(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"providers": enabled, "methods": methods,
-		"features": gin.H{"search": true, "richText": true, "attachments": true, "markAllRead": true,
+		"features": gin.H{"search": true, "richText": true, "attachments": true, "markAllRead": true, "recipientHistory": true,
 			"templateLayout": true, "templateVersion": templateVersion, "messagePreview": true, "incrementalList": true}})
 }
 

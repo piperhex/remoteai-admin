@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"mime"
 	"net/mail"
 	"net/smtp"
@@ -153,7 +154,16 @@ func (s *service) sendMessage(ctx context.Context, a account, credential mailCre
 		return err
 	}
 	defer closeConn()
-	return submit(c, a.Email, to, data)
+	if err := submit(c, a.Email, to, data); err != nil {
+		return err
+	}
+	// SMTP already accepted the message. A disconnected client or history failure must not cause a resend.
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.rememberRecipients(saveCtx, a.OwnerID, to); err != nil {
+		slog.Warn("could not save sent mailbox recipients")
+	}
+	return nil
 }
 
 func submit(c *smtp.Client, from string, to []*mail.Address, data []byte) error {

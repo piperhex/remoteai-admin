@@ -19,6 +19,7 @@ func Register(router *gin.Engine, deps *platform.Dependencies) error {
 	r.GET("/accounts", s.accounts)
 	r.GET("/unread", s.unread)
 	r.POST("/settings", s.savePreferences)
+	r.POST("/recipients/search", s.searchRecipients)
 	r.GET("/notifications", s.pushSettings)
 	r.POST("/notifications", s.subscribePush)
 	r.DELETE("/notifications", s.unsubscribePush)

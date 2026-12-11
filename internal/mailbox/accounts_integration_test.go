@@ -67,13 +67,15 @@ func databaseFixture(t *testing.T) *service {
 			t.Fatal(err)
 		}
 	}
-	upgrade, err := os.ReadFile("../../sql/20261211-mailbox-read-cutoff.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if err := db.Exec(string(upgrade)).Error; err != nil {
+	for _, file := range []string{"20261211-mailbox-read-cutoff.sql", "20261211-mailbox-recipients.sql"} {
+		upgrade, err := os.ReadFile("../../sql/" + file)
+		if err != nil {
 			t.Fatal(err)
+		}
+		for range 2 {
+			if err := db.Exec(string(upgrade)).Error; err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	key := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("t", 32)))

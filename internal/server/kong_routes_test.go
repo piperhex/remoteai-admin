@@ -102,7 +102,7 @@ func TestKongRouteAuthenticationBoundaries(t *testing.T) {
 		"/browser-profiles", "/sync/accounts", "/sync/ssh-profiles", "/sync/ssh-profiles/import",
 		"/sync/ssh-profiles/example/credentials", "/sync/mind-map",
 		"/api/mailbox/providers", "/api/mailbox/unread", "/api/mailbox/settings", "/api/mailbox/notifications",
-		"/api/mailbox/accounts", "/api/mailbox/accounts/example/messages",
+		"/api/mailbox/recipients/search", "/api/mailbox/accounts", "/api/mailbox/accounts/example/messages",
 		"/api/mailbox/accounts/example/messages/1.2/attachments/2.1",
 		"/api/mailbox/accounts/example/messages/1.2/preview", "/api/mailbox/accounts/example/messages/1.2/read",
 		"/api/mailbox/accounts/example/send", "/api/mailbox/accounts/example/read-all",
