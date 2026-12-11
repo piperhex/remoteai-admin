@@ -28,16 +28,31 @@ const claimWatch = `UPDATE mailbox_push_cursors w SET due=now()+interval '2 minu
 
 func StartNotifications(deps *platform.Dependencies) func() {
 	s := &service{deps: deps, dialMail: connect}
-	if !s.expoEnabled() && s.webKey() == "" {
-		return func() {}
-	}
 	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for !s.expoEnabled() {
+			settings, err := s.readWebPush(ctx, deps.DB)
+			if err == nil && settings.publicKey() != "" {
+				break
+			}
+			if !waitPoll(ctx, 15*time.Second) {
+				return
+			}
+		}
+		s.runPushWorkers(ctx)
+	}()
+	return func() { cancel(); <-done }
+}
+
+func (s *service) runPushWorkers(ctx context.Context) {
 	var workers sync.WaitGroup
 	workers.Add(1)
 	go func() {
 		defer workers.Done()
 		for ctx.Err() == nil {
-			db := deps.DB.WithContext(ctx)
+			db := s.deps.DB.WithContext(ctx)
 			db.Where("expires_at<=now()").Delete(&pushSubscription{})
 			db.Exec(prepareWatches)
 			if !waitPoll(ctx, 15*time.Second) {
@@ -51,7 +66,7 @@ func StartNotifications(deps *platform.Dependencies) func() {
 			defer workers.Done()
 			for ctx.Err() == nil {
 				var job watch
-				result := deps.DB.WithContext(ctx).Raw(claimWatch).Scan(&job)
+				result := s.deps.DB.WithContext(ctx).Raw(claimWatch).Scan(&job)
 				if result.Error != nil || job.SubscriptionID == "" {
 					if !waitPoll(ctx, 3*time.Second) {
 						return
@@ -62,7 +77,7 @@ func StartNotifications(deps *platform.Dependencies) func() {
 			}
 		}()
 	}
-	return func() { cancel(); workers.Wait() }
+	workers.Wait()
 }
 func waitPoll(ctx context.Context, duration time.Duration) bool {
 	timer := time.NewTimer(duration)
@@ -116,7 +131,7 @@ func (s *service) deliverWatched(ctx context.Context, j watch, sub pushSubscript
 		if active != 1 {
 			return changed()
 		}
-		err = s.sendPush(ctx, dest, n)
+		err = s.sendPush(ctx, tx, dest, n)
 		if errors.Is(err, errDeviceGone) {
 			return tx.Where("id=?", sub.ID).Delete(&pushSubscription{}).Error
 		}

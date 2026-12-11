@@ -1,6 +1,7 @@
 package mailbox
 
 import (
+	"context"
 	"crypto/ecdh"
 	"crypto/sha256"
 	"encoding/base64"
@@ -54,22 +55,15 @@ func validPushEndpoint(value string) bool {
 func (s *service) expoEnabled() bool {
 	return s.deps.Config.Get("MAILBOX_EXPO_PUSH_ENABLED", s.deps.Config.Get("CHAT_PUSH_ENABLED", "false")) == "true"
 }
-func (s *service) webKey() string {
-	raw, err := base64.RawURLEncoding.DecodeString(s.deps.Config.Get("MAILBOX_VAPID_PRIVATE_KEY", ""))
-	if err != nil || s.deps.Config.Get("MAILBOX_VAPID_CONTACT", "") == "" {
-		return ""
-	}
-	k, err := ecdh.P256().NewPrivateKey(raw)
-	if err != nil {
-		return ""
-	}
-	return base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes())
-}
-func (s *service) destinationID(d pushDestination) string {
+func (s *service) destinationID(ctx context.Context, d pushDestination) string {
 	if d.Web == nil && s.expoEnabled() && expoToken.MatchString(d.Token) {
 		return pushID(d.Token)
 	}
-	if d.Token != "" || d.Web == nil || s.webKey() == "" || !validPushEndpoint(d.Web.Endpoint) {
+	if d.Token != "" || d.Web == nil || !validPushEndpoint(d.Web.Endpoint) {
+		return ""
+	}
+	settings, err := s.readWebPush(ctx, s.deps.DB)
+	if err != nil || settings.publicKey() == "" {
 		return ""
 	}
 	auth, e := base64.RawURLEncoding.DecodeString(d.Web.Keys.Auth)
@@ -83,7 +77,8 @@ func (s *service) destinationID(d pushDestination) string {
 	return pushID(d.Web.Endpoint)
 }
 func (s *service) pushSettings(c *gin.Context) {
-	platform.Respond(c, gin.H{"expo": s.expoEnabled(), "webKey": s.webKey()}, nil)
+	settings, err := s.readWebPush(c.Request.Context(), s.deps.DB)
+	platform.Respond(c, gin.H{"expo": s.expoEnabled(), "webKey": settings.publicKey()}, err)
 }
 func (s *service) subscribePush(c *gin.Context) {
 	var input registerPush
@@ -91,7 +86,7 @@ func (s *service) subscribePush(c *gin.Context) {
 		platform.Respond(c, nil, invalid())
 		return
 	}
-	id := s.destinationID(input.pushDestination)
+	id := s.destinationID(c.Request.Context(), input.pushDestination)
 	if id == "" {
 		platform.Respond(c, nil, invalid())
 		return

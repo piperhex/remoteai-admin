@@ -18,23 +18,31 @@ type testPushTransport func(*http.Request) (*http.Response, error)
 
 func (f testPushTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestWebMailUsesEncryptedPushWithTopicAndExpiresGoneDevices(t *testing.T) {
-	private, public, err := webpush.GenerateVAPIDKeys()
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := service{deps: &platform.Dependencies{Config: platform.Config{"MAILBOX_VAPID_PRIVATE_KEY": private, "MAILBOX_VAPID_CONTACT": "push@example.test"}}}
-	if public != s.webKey() {
-		t.Fatal("incorrect VAPID public key")
-	}
+func testWebDestination(t *testing.T) pushDestination {
+	t.Helper()
 	receiver, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sub := &webpush.Subscription{Endpoint: "https://web.push.apple.com/example",
 		Keys: webpush.Keys{Auth: base64.RawURLEncoding.EncodeToString(make([]byte, 16)), P256dh: base64.RawURLEncoding.EncodeToString(receiver.PublicKey().Bytes())}}
-	destination := pushDestination{Web: sub}
-	if s.destinationID(destination) == "" {
+	return pushDestination{Web: sub}
+}
+
+func TestWebMailUsesEncryptedPushWithTopicAndExpiresGoneDevices(t *testing.T) {
+	private, public, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := service{deps: &platform.Dependencies{Config: platform.Config{
+		"MAILBOX_VAPID_PRIVATE_KEY": private, "MAILBOX_VAPID_CONTACT": "push@example.test",
+	}}}
+	settings, err := s.readWebPush(t.Context(), nil)
+	if err != nil || public != settings.publicKey() {
+		t.Fatal("incorrect VAPID public key")
+	}
+	destination := testWebDestination(t)
+	if s.destinationID(t.Context(), destination) == "" {
 		t.Fatal("valid subscription rejected")
 	}
 	previous := pushHTTP
@@ -48,7 +56,7 @@ func TestWebMailUsesEncryptedPushWithTopicAndExpiresGoneDevices(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusGone, Body: io.NopCloser(strings.NewReader(""))}, nil
 	})}
 	n := makeNotice(account{ID: "mailbox"}, "account", arrival{ID: "1.2", Subject: "Private agenda"})
-	if err := s.sendPush(t.Context(), destination, n); err != errDeviceGone {
+	if err := s.sendPush(t.Context(), nil, destination, n); err != errDeviceGone {
 		t.Fatal(err)
 	}
 }

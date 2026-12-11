@@ -115,7 +115,7 @@ func TestKongRouteAuthenticationBoundaries(t *testing.T) {
 		"/admin/api/file-sharing", "/admin/api/file-sharing/example/chunks/0",
 		"/admin/api/file-sharing/example/complete", "/admin/api/file-sharing/batch/delete",
 		"/admin/api/browser-agents", "/admin/api/browser-home", "/admin/api/browser-home/archive",
-		"/admin/api/antigravity/oauth-client", "/admin/api/mailbox/oauth-settings"} {
+		"/admin/api/antigravity/oauth-client", "/admin/api/mailbox/oauth-settings", "/admin/api/mailbox/push-settings"} {
 		_, route := matchKongRoute(services, path)
 		if !hasKongAccountJWT(route) {
 			t.Errorf("%s must use the account JWT route with expiry verification", path)

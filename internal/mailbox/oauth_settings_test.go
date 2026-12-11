@@ -9,6 +9,9 @@ import (
 	"github.com/piperhex/remoteai-admin/internal/platform"
 )
 
+const settingsPath = "/admin/api/mailbox/oauth-settings"
+const pushSettingsPath = "/admin/api/mailbox/push-settings"
+
 func TestMailboxSettingsPermissionAndSecretRedaction(t *testing.T) {
 	s := &service{deps: &platform.Dependencies{Config: testOAuthConfig()}}
 	s.deps.Authenticate = func(c *gin.Context) (*platform.Principal, error) {
@@ -20,14 +23,16 @@ func TestMailboxSettingsPermissionAndSecretRedaction(t *testing.T) {
 	}
 	router := gin.New()
 	s.registerAdminSettings(router)
-	for _, method := range []string{"GET", "PUT"} {
+	for _, route := range []struct{ method, path string }{
+		{"GET", settingsPath}, {"PUT", settingsPath}, {"PUT", pushSettingsPath},
+	} {
 		for role, expect := range map[string]int{"": 401, "admin.mail-services.read": 403, "admin.users.manage": 403} {
 			w := httptest.NewRecorder()
-			req := httptest.NewRequest(method, settingsPath, strings.NewReader("{}"))
+			req := httptest.NewRequest(route.method, route.path, strings.NewReader("{}"))
 			req.Header.Set("X-Fixture-Permission", role)
 			router.ServeHTTP(w, req)
 			if w.Code != expect || w.Header().Get("Cache-Control") != "no-store" {
-				t.Fatal("unexpected permission result", method, role, w.Code)
+				t.Fatal("unexpected permission result", route, role, w.Code)
 			}
 		}
 	}

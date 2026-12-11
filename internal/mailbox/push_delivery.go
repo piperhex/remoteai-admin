@@ -11,6 +11,7 @@ import (
 	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
+	"gorm.io/gorm"
 )
 
 var pushHTTP = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -28,11 +29,13 @@ type pushNotice struct {
 	Data  pushTarget `json:"data"`
 }
 
-func (s *service) sendPush(ctx context.Context, d pushDestination, n pushNotice) error {
+func (s *service) sendPush(ctx context.Context, db *gorm.DB, d pushDestination, n pushNotice) error {
 	if d.Web == nil {
 		return s.sendExpo(ctx, d.Token, n)
 	}
-	if !validPushEndpoint(d.Web.Endpoint) || s.webKey() == "" {
+	settings, err := s.readWebPush(ctx, db)
+	publicKey := settings.publicKey()
+	if err != nil || !validPushEndpoint(d.Web.Endpoint) || publicKey == "" {
 		return unavailable()
 	}
 	payload, err := json.Marshal(n)
@@ -40,8 +43,8 @@ func (s *service) sendPush(ctx context.Context, d pushDestination, n pushNotice)
 		return err
 	}
 	options := webpush.Options{HTTPClient: pushHTTP, TTL: 3600, Urgency: webpush.UrgencyHigh,
-		Topic: pushID(n.Data.Mailbox + ":" + n.Data.ID)[:32], VAPIDPublicKey: s.webKey(),
-		VAPIDPrivateKey: s.deps.Config.Get("MAILBOX_VAPID_PRIVATE_KEY", ""), Subscriber: s.deps.Config.Get("MAILBOX_VAPID_CONTACT", "")}
+		Topic: pushID(n.Data.Mailbox + ":" + n.Data.ID)[:32], VAPIDPublicKey: publicKey,
+		VAPIDPrivateKey: settings.PrivateKey, Subscriber: settings.Contact}
 	res, err := webpush.SendNotificationWithContext(ctx, payload, d.Web, &options)
 	if err != nil {
 		return err

@@ -9,18 +9,17 @@ import (
 	"github.com/piperhex/remoteai-admin/internal/platform"
 )
 
-const settingsPath = "/admin/api/mailbox/oauth-settings"
-
 func (s *service) registerAdminSettings(router *gin.Engine) {
-	admin := router.Group(settingsPath, func(c *gin.Context) {
+	admin := router.Group("/admin/api/mailbox", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.Set("skipETag", true)
-	}, s.deps.RequireAuth())
-	admin.GET("", s.deps.RequirePermissions("admin.mail-services.manage"), func(c *gin.Context) {
+	}, s.deps.RequireAuth(), s.deps.RequirePermissions("admin.mail-services.manage"))
+	admin.PUT("/push-settings", s.updateWebPushSettings)
+	admin.GET("/oauth-settings", func(c *gin.Context) {
 		settings, err := s.readClients(c.Request.Context(), s.deps.DB)
 		platform.Respond(c, settings.status(), err)
 	})
-	admin.PUT("", s.deps.RequirePermissions("admin.mail-services.manage"), func(c *gin.Context) {
+	admin.PUT("/oauth-settings", func(c *gin.Context) {
 		var input settingsUpdate
 		decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 8*maxOAuthField))
 		decoder.DisallowUnknownFields()

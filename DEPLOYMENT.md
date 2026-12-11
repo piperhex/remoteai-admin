@@ -873,5 +873,8 @@ pool / per-user quota 8, avoiding capacity or user-quota interference. Media bil
 - iOS 构建需带有 APNs 权限、Expo 推送凭据和 `EXPO_PUBLIC_EAS_PROJECT_ID`。服务端开启
   `MAILBOX_EXPO_PUSH_ENABLED=true`，默认沿用 `CHAT_PUSH_ENABLED`。启用 Expo 推送访问控制时设置 `EXPO_PUSH_ACCESS_TOKEN`。
 - 网页端通过 HTTPS 提供服务，配置持久的 P-256 VAPID 私钥 `MAILBOX_VAPID_PRIVATE_KEY`（32 字节，无填充 Base64URL）
-  和 `MAILBOX_VAPID_CONTACT`（运维邮箱地址或 HTTPS 联系链接）。所有副本使用同一密钥。用户可在邮箱页开启系统通知。
+  和 `MAILBOX_VAPID_CONTACT`（运维邮箱地址或 HTTPS 联系链接），或由具备邮件服务管理权限的管理员在
+  **管理后台 → 邮件设置 → 网页邮件推送** 同时提交这两项。首次后台保存前读取环境配置，保存后各副本使用数据库中的加密配置，
+  无需重启。此管理入口仅供写入；保存后无法查看任何一项。请妥善保管原值。用户可在邮箱页开启系统通知；
+  更换私钥后，原有浏览器订阅可能需要重新开启。
   iPhone 和 iPad 用户从主屏幕打开安装的网页应用后开启通知。
