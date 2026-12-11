@@ -37,6 +37,11 @@ type folderListing struct {
 	totals  map[string]*uint32
 }
 
+func unselectableAttribute(attr string) bool {
+	// Extended LIST can report \NonExistent without also reporting \Noselect (RFC 5258).
+	return strings.EqualFold(attr, imap.NoSelectAttr) || strings.EqualFold(attr, `\NonExistent`)
+}
+
 func (l *folderListing) Handle(resp imap.Resp) error {
 	name, fields, ok := imap.ParseNamedResp(resp)
 	if !ok {
@@ -48,8 +53,8 @@ func (l *folderListing) Handle(resp imap.Resp) error {
 		if err := item.Parse(fields); err != nil {
 			return err
 		}
-		if len(l.folders) < folderLimit && validFolder(item.Name) && !slices.ContainsFunc(item.Attributes,
-			func(attr string) bool { return strings.EqualFold(attr, imap.NoSelectAttr) }) {
+		if len(l.folders) < folderLimit && validFolder(item.Name) &&
+			!slices.ContainsFunc(item.Attributes, unselectableAttribute) {
 			l.folders = append(l.folders, folder{ID: item.Name, Name: item.Name, Role: folderRole(&item)})
 		}
 	case "STATUS":
@@ -66,18 +71,34 @@ func (l *folderListing) Handle(resp imap.Resp) error {
 	return nil
 }
 
-func fetchFolders(c *client.Client, bulk bool) ([]folder, error) {
+type folderListOptions struct {
+	specialUse bool
+	bulkStatus bool
+}
+
+func (options folderListOptions) command() *imap.Command {
 	cmd := (&commands.List{Mailbox: "*"}).Command()
-	if bulk {
-		cmd.Arguments = append(cmd.Arguments, imap.RawString("RETURN (STATUS (MESSAGES))"))
+	var returns []string
+	if options.specialUse {
+		returns = append(returns, "SPECIAL-USE")
 	}
+	if options.bulkStatus {
+		returns = append(returns, "STATUS (MESSAGES)")
+	}
+	if len(returns) > 0 {
+		cmd.Arguments = append(cmd.Arguments, imap.RawString("RETURN ("+strings.Join(returns, " ")+")"))
+	}
+	return cmd
+}
+
+func fetchFolders(c *client.Client, options folderListOptions) ([]folder, error) {
 	listing := folderListing{folders: []folder{}, totals: make(map[string]*uint32)}
-	status, err := c.Execute(cmd, &listing)
+	status, err := c.Execute(options.command(), &listing)
 	if err != nil || status.Err() != nil {
 		return nil, unavailable()
 	}
 	for i, f := range listing.folders {
-		if bulk {
+		if options.bulkStatus {
 			listing.folders[i].Total = listing.totals[f.ID]
 			continue
 		}
@@ -93,10 +114,16 @@ func fetchFolders(c *client.Client, bulk bool) ([]folder, error) {
 }
 
 func listFolders(c *client.Client) ([]folder, error) {
-	bulk, _ := c.Support("LIST-STATUS")
-	folders, err := fetchFolders(c, bulk)
-	if bulk && err != nil {
-		folders, err = fetchFolders(c, false)
+	var options folderListOptions
+	options.bulkStatus, _ = c.Support("LIST-STATUS")
+	options.specialUse, _ = c.Support("SPECIAL-USE")
+	folders, err := fetchFolders(c, options)
+	if err != nil && options.bulkStatus {
+		options.bulkStatus = false
+		folders, err = fetchFolders(c, options)
+	}
+	if err != nil && options.specialUse {
+		folders, err = fetchFolders(c, folderListOptions{})
 	}
 	if err != nil {
 		return nil, err
