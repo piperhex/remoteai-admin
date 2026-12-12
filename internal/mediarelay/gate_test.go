@@ -55,7 +55,7 @@ func TestAuthenticationRejectsExpiredForgedAndCrossAccountCredentials(t *testing
 
 func TestMediaCannotBypassAuthenticationOrQuotaInEitherDirection(t *testing.T) {
 	frame := []byte{0x40, 1, 0, 3, 10, 20, 30}
-	g := &gate{}
+	c := &connection{ctx: t.Context()}
 	writes, billed := 0, 0
 	blocked := false
 	quota := errors.New("quota exhausted")
@@ -71,21 +71,21 @@ func TestMediaCannotBypassAuthenticationOrQuotaInEitherDirection(t *testing.T) {
 		return write()
 	}
 	write := func([]byte) error { writes++; return nil }
-	if err := p.forwardFrames(g, [][]byte{frame}, true, write); !errors.Is(err, errAuthentication) {
+	if err := p.forwardFrames(c, [][]byte{frame}, true, write); !errors.Is(err, errAuthentication) {
 		t.Fatal(err)
 	}
-	if _, _, err := g.inspect(authFrame(t, Issue(testConfig.Secret, testOwner, time.Now().Add(time.Minute))),
+	if _, _, err := c.gate.inspect(authFrame(t, Issue(testConfig.Secret, testOwner, time.Now().Add(time.Minute))),
 		testConfig, true); err != nil {
 		t.Fatal(err)
 	}
 	for _, direction := range []bool{true, false} {
-		if err := p.forwardFrames(g, [][]byte{frame}, direction, write); err != nil {
+		if err := p.forwardFrames(c, [][]byte{frame}, direction, write); err != nil {
 			t.Fatal(err)
 		}
 	}
 	blocked = true
 	for _, direction := range []bool{true, false} {
-		if err := p.forwardFrames(g, [][]byte{frame}, direction, write); !errors.Is(err, quota) {
+		if err := p.forwardFrames(c, [][]byte{frame}, direction, write); !errors.Is(err, quota) {
 			t.Fatal(err)
 		}
 	}

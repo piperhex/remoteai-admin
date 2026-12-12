@@ -1,7 +1,6 @@
 package mediarelay
 
 import (
-	"context"
 	"net"
 	"time"
 )
@@ -45,8 +44,8 @@ func (p *Proxy) udpConnection(address net.Addr) *connection {
 	if err != nil {
 		return nil
 	}
-	c := &connection{backend: backend, upload: newUDPQueue(&p.udpBudget),
-		download: newUDPQueue(&p.udpBudget), done: make(chan struct{}), ip: ip}
+	c := p.newConnection(ip, backend)
+	c.upload, c.download = newUDPQueue(&p.udpBudget), newUDPQueue(&p.udpBudget)
 	p.connections[key] = c
 	p.workers.Add(3)
 	go p.forwardUDP(key, c, nil)
@@ -64,25 +63,16 @@ func (p *Proxy) forwardUDP(key string, c *connection, address net.Addr) {
 	}
 	defer queue.report(address == nil)
 	for {
-		packet := queue.pop(c.done)
+		packet := queue.pop(c.ctx.Done())
 		if packet == nil {
 			return
 		}
 		frames, bytes := queue.drain(packet)
-		err := p.forwardFrames(&c.gate, frames, address == nil, func(packet []byte) error {
-			select {
-			case <-c.done:
-				return context.Canceled
-			default:
-			}
+		err := p.forwardFrames(c, frames, address == nil, func(packet []byte) error {
 			if address != nil {
-				_, err := p.udp.WriteTo(packet, address)
-				return err
+				return c.writeDatagram(p.udp, address, packet)
 			}
-			if err := c.backend.SetWriteDeadline(time.Now().Add(connectTimeout)); err != nil {
-				return err
-			}
-			return writeFrame(c.backend, packet)
+			return c.writeConnected(c.backend, packet)
 		})
 		queue.release(bytes)
 		if err != nil {

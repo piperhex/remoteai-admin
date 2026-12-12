@@ -75,3 +75,22 @@ func (meter *Meter) awaitCompletion(ctx context.Context, finish func() error) er
 		return ctx.Err()
 	}
 }
+
+// Writers have stopped before shutdown, but a cancelled caller may have left
+// a confirmed refund or completion running. Give it the settlement grace
+// before sealing grants. No accounting slot is held across a socket write.
+func (meter *Meter) waitForStorage(ctx context.Context) error {
+	if len(meter.reservations)+len(meter.completions) == 0 {
+		return nil
+	}
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for len(meter.reservations)+len(meter.completions) > 0 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+	}
+	return nil
+}

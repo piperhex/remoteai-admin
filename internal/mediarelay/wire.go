@@ -4,8 +4,11 @@ import (
 	"bufio"
 	"encoding/binary"
 	"io"
+	"net"
+	"time"
 
 	"github.com/pion/stun/v3"
+	"github.com/piperhex/remoteai-admin/internal/relaywrite"
 )
 
 const stunHeaderBytes = 20
@@ -88,6 +91,27 @@ func readFrames(reader *bufio.Reader) ([][]byte, error) {
 
 func writeFrame(writer io.Writer, frame []byte) error {
 	n, err := writer.Write(frame)
+	if err == nil && n != len(frame) {
+		return io.ErrShortWrite
+	}
+	return err
+}
+
+func (c *connection) writeConnected(target net.Conn, frame []byte) error {
+	if err := c.ctx.Err(); err != nil {
+		return relaywrite.BeforeWrite(err)
+	}
+	if err := target.SetWriteDeadline(time.Now().Add(connectTimeout)); err != nil {
+		return relaywrite.BeforeWrite(err)
+	}
+	return writeFrame(target, frame)
+}
+
+func (c *connection) writeDatagram(target net.PacketConn, address net.Addr, frame []byte) error {
+	if err := c.ctx.Err(); err != nil {
+		return relaywrite.BeforeWrite(err)
+	}
+	n, err := target.WriteTo(frame, address)
 	if err == nil && n != len(frame) {
 		return io.ErrShortWrite
 	}

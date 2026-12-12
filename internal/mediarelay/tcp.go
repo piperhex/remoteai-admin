@@ -43,7 +43,8 @@ func (p *Proxy) startTCP(client net.Conn) {
 		_ = client.Close()
 		return
 	}
-	c := &connection{client: client, backend: backend, done: make(chan struct{}), ip: ip}
+	c := p.newConnection(ip, backend)
+	c.client = client
 	p.connections[key] = c
 	p.workers.Add(2)
 	go p.copyTCP(key, c, true)
@@ -66,11 +67,8 @@ func (p *Proxy) copyTCP(key string, c *connection, fromClient bool) {
 		if err != nil {
 			return
 		}
-		err = p.forwardFrames(&c.gate, frames, fromClient, func(frame []byte) error {
-			if err := target.SetWriteDeadline(time.Now().Add(connectTimeout)); err != nil {
-				return err
-			}
-			return writeFrame(target, frame)
+		err = p.forwardFrames(c, frames, fromClient, func(frame []byte) error {
+			return c.writeConnected(target, frame)
 		})
 		if err != nil {
 			return

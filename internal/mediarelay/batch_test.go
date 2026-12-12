@@ -46,12 +46,12 @@ func TestMediaBatchesKeepControlAndAuthorizationOrdered(t *testing.T) {
 		return nil
 	}
 	write := func(frame []byte) error { writes = append(writes, frame); return nil }
-	g := &gate{}
-	if err := proxy.forwardFrames(g, [][]byte{first, auth}, true, write); !errors.Is(err, errAuthentication) {
+	c := &connection{ctx: t.Context()}
+	if err := proxy.forwardFrames(c, [][]byte{first, auth}, true, write); !errors.Is(err, errAuthentication) {
 		t.Fatal("authentication moved ahead of queued data")
 	}
 	frames := [][]byte{auth, first, second, control, first, control}
-	if err := proxy.forwardFrames(g, frames, true, write); !errors.Is(err, denied) {
+	if err := proxy.forwardFrames(c, frames, true, write); !errors.Is(err, denied) {
 		t.Fatal(err)
 	}
 	expected := []int{len(first), len(second), len(first)}
@@ -59,7 +59,7 @@ func TestMediaBatchesKeepControlAndAuthorizationOrdered(t *testing.T) {
 		t.Fatal("reordered control, wrong byte count or wrote after denial")
 	}
 	bad := []byte{0x40, 1, 0, 100}
-	if err := proxy.forwardFrames(g, [][]byte{first, second, bad, first}, false, write); !errors.Is(err, errProtocol) {
+	if err := proxy.forwardFrames(c, [][]byte{first, second, bad, first}, false, write); !errors.Is(err, errProtocol) {
 		t.Fatal("forwarded malformed channel frame")
 	}
 }

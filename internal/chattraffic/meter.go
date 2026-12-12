@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/piperhex/remoteai-admin/internal/relaywrite"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
@@ -50,8 +51,11 @@ func (meter *Meter) Transmit(ctx context.Context, owner string, bytes int, write
 		return errors.Join(ErrState, meter.complete(ctx, value, ticket, false))
 	}
 	if err := write(); err != nil {
-		// The callback cannot prove that zero bytes reached the peer. Keep this
-		// ticket pending; recovery conservatively charges it after the write grace.
+		if relaywrite.IsNotAttempted(err) {
+			return errors.Join(err, meter.complete(ctx, value, ticket, false))
+		}
+		// A generic failure cannot prove zero delivery. Preserve the original
+		// pending ticket until recovery, including ordinary chat write errors.
 		return err
 	}
 	return meter.complete(ctx, value, ticket, true)
@@ -66,7 +70,23 @@ func (meter *Meter) openBudget(ctx context.Context, request budgetRequest) (budg
 	if err != nil {
 		return budget{}, "", err
 	}
-	return value, epoch, initializeBudget(ctx, meter.redis, value)
+	if err := initializeBudget(ctx, meter.redis, value); err != nil {
+		// The SQL commit is confirmed, but this unique ID was never published
+		// for a take. Even a lost initialization reply cannot imply a write.
+		return budget{}, "", errors.Join(err, meter.releaseUnpublished(value))
+	}
+	return value, epoch, nil
+}
+
+func (meter *Meter) releaseUnpublished(value budget) error {
+	ctx, cancel := context.WithTimeout(context.Background(), mediaAccountingTimeout)
+	defer cancel()
+	if err := settle(meter.db.WithContext(ctx), value, 0); err != nil {
+		return err
+	}
+	// A delayed successful initialization can leave an unreachable Redis key.
+	// No grant holder exists and SQL settlement is already final.
+	return meter.redis.Expire(ctx, budgetKey(value), abandonedWriteGrace).Err()
 }
 
 func (meter *Meter) take(ctx context.Context, grant *budgetGrant, bytes int, ticket string) (bool, error) {
@@ -154,6 +174,9 @@ func (meter *Meter) forgetIdle() {
 func (meter *Meter) Close() error {
 	ctx, cancel := context.WithTimeout(context.Background(), settlementTimeout)
 	defer cancel()
+	if err := meter.waitForStorage(ctx); err != nil {
+		return err
+	}
 	var result error
 	meter.accounts.Range(func(_, entry interface{}) bool {
 		account := entry.(*accountBudget)

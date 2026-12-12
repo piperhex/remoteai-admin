@@ -69,9 +69,9 @@ func (g *gate) controlLimit(size int) error {
 	return nil
 }
 
-func (p *Proxy) forwardFrames(g *gate, frames [][]byte, fromClient bool, write func([]byte) error) error {
+func (p *Proxy) forwardFrames(c *connection, frames [][]byte, fromClient bool, write func([]byte) error) error {
 	for len(frames) > 0 {
-		owner, media, err := g.inspect(frames[0], p.config, fromClient)
+		owner, media, err := c.gate.inspect(frames[0], p.config, fromClient)
 		if err != nil {
 			slog.Debug("media relay frame rejected", "from_client", fromClient, "error", err)
 			return err
@@ -92,7 +92,7 @@ func (p *Proxy) forwardFrames(g *gate, frames [][]byte, fromClient bool, write f
 			}
 			count++
 		}
-		if err := p.sendMedia(owner, frames[:count], write); err != nil {
+		if err := p.sendMedia(c.ctx, owner, frames[:count], write); err != nil {
 			return err
 		}
 		frames = frames[count:]
@@ -100,8 +100,8 @@ func (p *Proxy) forwardFrames(g *gate, frames [][]byte, fromClient bool, write f
 	return nil
 }
 
-func (p *Proxy) sendMedia(owner string, frames [][]byte, write func([]byte) error) error {
-	ctx, cancel := context.WithTimeout(p.context, accountingTimeout)
+func (p *Proxy) sendMedia(parent context.Context, owner string, frames [][]byte, write func([]byte) error) error {
+	ctx, cancel := context.WithTimeout(parent, accountingTimeout)
 	defer cancel()
 	if p.transmitBatch == nil {
 		return p.transmit(ctx, owner, len(frames[0]), func() error { return write(frames[0]) })

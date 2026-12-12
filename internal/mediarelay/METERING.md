@@ -16,7 +16,11 @@ or an hourly boundary causes the remaining packets to request fresh authorizatio
 quota exhaustion the normal per-packet meter can send the affordable prefix.
 
 One idempotent receipt moves confirmed bytes to spent, pending socket failures stay reserved for
-recovery, and the untouched suffix returns to the grant. If the process crashes or a receipt never
+recovery, and the untouched suffix returns to the grant. Both directions stop requesting credit
+when their connection closes. A cancellation or deadline setup failure before entering the writer
+refunds that packet. A socket failure after entering the writer remains uncertain even when the
+reported byte count is zero. Shutdown waits for started refunds within the settlement deadline.
+If the process crashes or a receipt never
 reaches Redis, the existing conservative pending-ticket recovery applies to the authorized group.
 As before, a lost Redis grant consumes the durable SQL allocation. The active media grant and its
 one standby each use up to 128 KiB, together matching the original 256 KiB grant size. Previous

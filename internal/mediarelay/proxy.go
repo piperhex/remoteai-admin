@@ -44,9 +44,15 @@ type connection struct {
 	client   net.Conn
 	upload   *udpQueue
 	download *udpQueue
-	done     chan struct{}
+	ctx      context.Context
+	cancel   context.CancelFunc
 	ip       string
 	once     sync.Once
+}
+
+func (p *Proxy) newConnection(ip string, backend net.Conn) *connection {
+	ctx, cancel := context.WithCancel(p.context)
+	return &connection{ip: ip, backend: backend, ctx: ctx, cancel: cancel}
 }
 
 func Start(config Config, transmit Transmit) (*Proxy, error) {
@@ -124,7 +130,9 @@ func (p *Proxy) allowed(ip string) bool {
 
 func (p *Proxy) remove(key string, c *connection) {
 	c.once.Do(func() {
-		close(c.done)
+		// One direction can detect EOF while its peer awaits a debit. Stop
+		// both workers before closing sockets so late grants can be refunded.
+		c.cancel()
 		if c.upload != nil {
 			c.upload.close()
 			c.download.close()

@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/piperhex/remoteai-admin/internal/relaywrite"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -131,6 +132,9 @@ func (receipt *mediaReceipt) write(ctx context.Context, fence uint64, sizes []in
 		}
 		receipt.attempted += size
 		if err := write(i); err != nil {
+			if relaywrite.IsNotAttempted(err) {
+				receipt.attempted -= size
+			}
 			return i, err
 		}
 		receipt.sent += size
