@@ -131,7 +131,7 @@ func TestRedisUnavailableNeverCallsWriter(t *testing.T) {
 func TestExpiredPredebitReplyCannotStartWrite(t *testing.T) {
 	db, owner := trafficFixture(t)
 	meter := trafficMeter(t, db, owner)
-	value, epoch, err := meter.openBudget(t.Context(), owner, 10)
+	value, epoch, err := meter.openBudget(t.Context(), budgetRequest{owner: owner, bytes: 10})
 	if err != nil {
 		t.Fatal(err)
 	}

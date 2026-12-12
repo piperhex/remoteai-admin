@@ -3,6 +3,7 @@ package chattraffic
 import (
 	"context"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -17,6 +18,9 @@ type budgetGrant struct {
 type accountBudget struct {
 	current atomic.Pointer[budgetGrant]
 	renew   contextGate
+	// Only the renewal owner can install or promote a single standby grant.
+	preparedFor *budgetGrant
+	standby     *budgetGrant
 }
 
 // Bound retries under rapid exhaustion/fencing; callers can retry ErrState.
@@ -51,34 +55,39 @@ func (gate contextGate) tryLock() bool {
 
 func (gate contextGate) unlock() { <-gate }
 
-func (meter *Meter) reserveBudget(ctx context.Context, owner string, bytes int) (budget, string, error) {
-	entry, _ := meter.accounts.LoadOrStore(owner, &accountBudget{renew: make(contextGate, 1)})
+func (meter *Meter) reserveBudget(ctx context.Context, request budgetRequest) reservationResult {
+	entry, _ := meter.accounts.LoadOrStore(request.owner, &accountBudget{renew: make(contextGate, 1)})
 	account := entry.(*accountBudget)
 	ticket := "ticket:" + uuid.NewString()
 	for attempt := range reservationAttempts {
 		if err := ctx.Err(); err != nil {
-			return budget{}, "", err
+			return reservationResult{err: err}
 		}
 		grant := account.current.Load()
 		if grant != nil {
-			ok, err := meter.take(ctx, grant, bytes, ticket)
+			var requested time.Time
+			if request.media {
+				requested = time.Now()
+			}
+			ok, err := meter.take(ctx, grant, request.bytes, ticket)
 			if err != nil || ok {
-				return grant.value, ticket, err
+				return reservationResult{value: grant.value, ticket: ticket, requested: requested, err: err}
 			}
 		}
 		if attempt == reservationAttempts-1 {
-			return budget{}, "", ErrState
+			return reservationResult{err: ErrState}
 		}
-		if err := meter.renewBudget(ctx, account, grant, budgetRequest{owner, bytes}); err != nil {
-			return budget{}, "", err
+		if err := meter.renewBudget(ctx, account, grant, request); err != nil {
+			return reservationResult{err: err}
 		}
 	}
-	return budget{}, "", ErrState
+	return reservationResult{err: ErrState}
 }
 
 type budgetRequest struct {
 	owner string
 	bytes int
+	media bool
 }
 
 func (meter *Meter) renewBudget(ctx context.Context, account *accountBudget,
@@ -86,10 +95,14 @@ func (meter *Meter) renewBudget(ctx context.Context, account *accountBudget,
 	if err := account.renew.lock(ctx); err != nil {
 		return err
 	}
-	defer account.renew.unlock()
 	if account.current.Load() != previous {
+		account.renew.unlock()
 		return nil // Another caller already replaced the exhausted or fenced grant.
 	}
+	if account.standby != nil {
+		return meter.promoteMediaBudget(ctx, account, previous)
+	}
+	defer account.renew.unlock()
 	if previous != nil {
 		// Redis sealing is atomic with take: a racing take is either rejected or
 		// included in pending. Settlement never releases an in-flight ticket.
@@ -98,7 +111,7 @@ func (meter *Meter) renewBudget(ctx context.Context, account *accountBudget,
 		}
 		account.current.Store(nil)
 	}
-	value, epoch, err := meter.openBudget(ctx, request.owner, request.bytes)
+	value, epoch, err := meter.openBudget(ctx, request)
 	if err == nil {
 		account.current.Store(&budgetGrant{value, epoch})
 	}

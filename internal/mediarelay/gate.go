@@ -15,6 +15,13 @@ const accountingTimeout = 3 * time.Second
 
 type Transmit func(context.Context, string, int, func() error) error
 
+// TransmitBatch receives the exact wire length for each frame, including TURN padding.
+// The callback writes a single frame by index, in FIFO order.
+type TransmitBatch func(context.Context, string, []int, func(int) error) error
+
+const batchPackets = 16
+const batchBytes = 24 * 1024
+
 type gate struct {
 	mu            sync.Mutex
 	owner         string
@@ -62,17 +69,46 @@ func (g *gate) controlLimit(size int) error {
 	return nil
 }
 
-func (p *Proxy) forward(g *gate, frame []byte, fromClient bool, write func() error) error {
-	owner, media, err := g.inspect(frame, p.config, fromClient)
-	if err != nil {
-		slog.Debug("media relay frame rejected", "from_client", fromClient, "error", err)
-		return err
+func (p *Proxy) forwardFrames(g *gate, frames [][]byte, fromClient bool, write func([]byte) error) error {
+	for len(frames) > 0 {
+		owner, media, err := g.inspect(frames[0], p.config, fromClient)
+		if err != nil {
+			slog.Debug("media relay frame rejected", "from_client", fromClient, "error", err)
+			return err
+		}
+		if !media {
+			if err := write(frames[0]); err != nil {
+				return err
+			}
+			frames = frames[1:]
+			continue
+		}
+		count := 1
+		// No authentication or control frame may move ahead of a media write. decode
+		// validates every additional media frame. The gate owner is immutable once set.
+		for count < len(frames) && p.transmitBatch != nil {
+			if _, media, err := decode(frames[count]); err != nil || !media {
+				break
+			}
+			count++
+		}
+		if err := p.sendMedia(owner, frames[:count], write); err != nil {
+			return err
+		}
+		frames = frames[count:]
 	}
-	if !media {
-		return write()
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), accountingTimeout)
+	return nil
+}
+
+func (p *Proxy) sendMedia(owner string, frames [][]byte, write func([]byte) error) error {
+	ctx, cancel := context.WithTimeout(p.context, accountingTimeout)
 	defer cancel()
-	// No socket write occurs when accounting or quota checks fail. SRTP remains end-to-end encrypted.
-	return p.transmit(ctx, owner, len(frame), write)
+	if p.transmitBatch == nil {
+		return p.transmit(ctx, owner, len(frames[0]), func() error { return write(frames[0]) })
+	}
+	sizes := make([]int, len(frames))
+	for i, frame := range frames {
+		sizes[i] = len(frame)
+	}
+	return p.transmitBatch(ctx, owner, sizes, func(i int) error { return write(frames[i]) })
 }

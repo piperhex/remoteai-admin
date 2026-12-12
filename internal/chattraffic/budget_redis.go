@@ -86,6 +86,7 @@ func ChangeLimit(db *gorm.DB, client *redis.Client, owner string, save func(*gor
 			if err := client.Set(ctx, key, token, 0).Err(); err != nil {
 				return err
 			}
+			mediaFence.Add(1)
 		}
 		return save(tx)
 	})

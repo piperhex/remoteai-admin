@@ -1,6 +1,10 @@
 package mediarelay
 
-import "sync"
+import (
+	"log/slog"
+	"sync"
+	"time"
+)
 
 const udpQueueBytes = 1024 * 1024
 const udpQueuePackets = 1024
@@ -31,12 +35,21 @@ func (b *udpBudget) release(bytes int) {
 // UDP cannot apply TCP backpressure. Absorb a bounded keyframe burst while the
 // forwarding worker checks each packet's quota; the reader must never wait on Redis.
 type udpQueue struct {
-	mu      sync.Mutex
-	budget  *udpBudget
-	packets [][]byte
-	bytes   int
-	closed  bool
-	ready   chan struct{}
+	mu        sync.Mutex
+	budget    *udpBudget
+	packets   []queuedDatagram
+	inflight  int
+	bytes     int
+	closed    bool
+	ready     chan struct{}
+	rejected  int64
+	peakBytes int
+	maxWait   time.Duration
+}
+
+type queuedDatagram struct {
+	data   []byte
+	queued time.Time
 }
 
 func newUDPQueue(budget *udpBudget) *udpQueue {
@@ -47,14 +60,17 @@ func (q *udpQueue) push(packet []byte) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.closed || len(packet) == 0 || len(packet) > maxFrameBytes ||
-		len(q.packets) >= udpQueuePackets || q.bytes+len(packet) > udpQueueBytes {
+		len(q.packets)+q.inflight >= udpQueuePackets || q.bytes+len(packet) > udpQueueBytes {
+		q.rejected++
 		return false
 	}
 	if !q.budget.reserve(len(packet)) {
+		q.rejected++
 		return false
 	}
 	q.bytes += len(packet)
-	q.packets = append(q.packets, append([]byte(nil), packet...))
+	q.peakBytes = max(q.peakBytes, q.bytes)
+	q.packets = append(q.packets, queuedDatagram{append([]byte(nil), packet...), time.Now()})
 	select {
 	case q.ready <- struct{}{}:
 	default:
@@ -72,10 +88,12 @@ func (q *udpQueue) pop(done <-chan struct{}) []byte {
 		q.mu.Lock()
 		if len(q.packets) > 0 {
 			packet := q.packets[0]
-			q.packets[0] = nil
+			q.packets[0] = queuedDatagram{}
 			q.packets = q.packets[1:]
+			q.inflight++
+			q.maxWait = max(q.maxWait, time.Since(packet.queued))
 			q.mu.Unlock()
-			return packet
+			return packet.data
 		}
 		closed := q.closed
 		q.mu.Unlock()
@@ -92,9 +110,26 @@ func (q *udpQueue) pop(done <-chan struct{}) []byte {
 
 func (q *udpQueue) release(bytes int) {
 	q.mu.Lock()
+	q.inflight = 0
 	q.bytes -= bytes
 	q.mu.Unlock()
 	q.budget.release(bytes)
+}
+
+// Never wait to fill a batch. Already buffered packets remain charged to both
+// memory budgets until the writer finishes the entire batch.
+func (q *udpQueue) drain(first []byte) ([][]byte, int) {
+	frames, bytes := [][]byte{first}, len(first)
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for len(q.packets) > 0 && len(frames) < batchPackets && bytes+len(q.packets[0].data) <= batchBytes {
+		frames = append(frames, q.packets[0].data)
+		bytes += len(q.packets[0].data)
+		q.packets[0] = queuedDatagram{}
+		q.packets = q.packets[1:]
+		q.inflight++
+	}
+	return frames, bytes
 }
 
 func (q *udpQueue) close() {
@@ -107,9 +142,18 @@ func (q *udpQueue) close() {
 	close(q.ready)
 	bytes := 0
 	for _, packet := range q.packets {
-		bytes += len(packet)
+		bytes += len(packet.data)
 	}
 	q.packets = nil
 	q.bytes -= bytes
 	q.budget.release(bytes)
+}
+
+// One aggregate per direction on shutdown, never an address, account or payload.
+func (q *udpQueue) report(fromClient bool) {
+	q.mu.Lock()
+	wait, rejected, peak := q.maxWait, q.rejected, q.peakBytes
+	q.mu.Unlock()
+	slog.Debug("TURN UDP queue", "from_client", fromClient, "max_wait_ms", wait.Milliseconds(),
+		"rejected_packets", rejected, "peak_bytes", peak)
 }

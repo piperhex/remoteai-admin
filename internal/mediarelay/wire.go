@@ -1,6 +1,7 @@
 package mediarelay
 
 import (
+	"bufio"
 	"encoding/binary"
 	"io"
 
@@ -36,17 +37,20 @@ func decode(frame []byte) (*stun.Message, bool, error) {
 }
 
 // TURN over TCP/TLS pads ChannelData to four bytes; STUN already carries a padded length.
+func frameLength(header []byte) int {
+	length := int(binary.BigEndian.Uint16(header[2:4]))
+	if channelData(header) {
+		return (length+3)&^3 + channelHeaderBytes
+	}
+	return length + stunHeaderBytes
+}
+
 func readFrame(reader io.Reader) ([]byte, error) {
 	header := make([]byte, channelHeaderBytes)
 	if _, err := io.ReadFull(reader, header); err != nil {
 		return nil, err
 	}
-	length := int(binary.BigEndian.Uint16(header[2:4]))
-	if channelData(header) {
-		length = (length+3)&^3 + channelHeaderBytes
-	} else {
-		length += stunHeaderBytes
-	}
+	length := frameLength(header)
 	if length > maxFrameBytes {
 		return nil, errProtocol
 	}
@@ -54,6 +58,32 @@ func readFrame(reader io.Reader) ([]byte, error) {
 	copy(frame, header)
 	_, err := io.ReadFull(reader, frame[channelHeaderBytes:])
 	return frame, err
+}
+
+// A partial next header or payload must never hold up a complete frame.
+func readFrames(reader *bufio.Reader) ([][]byte, error) {
+	first, err := readFrame(reader)
+	if err != nil {
+		return nil, err
+	}
+	frames, bytes := [][]byte{first}, len(first)
+	for reader.Buffered() >= channelHeaderBytes && len(frames) < batchPackets {
+		header, err := reader.Peek(channelHeaderBytes)
+		if err != nil {
+			return nil, err
+		}
+		length := frameLength(header)
+		if length > reader.Buffered() || bytes+length > batchBytes {
+			break
+		}
+		frame, err := readFrame(reader)
+		if err != nil {
+			return nil, err
+		}
+		frames = append(frames, frame)
+		bytes += len(frame)
+	}
+	return frames, nil
 }
 
 func writeFrame(writer io.Writer, frame []byte) error {

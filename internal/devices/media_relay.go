@@ -63,7 +63,7 @@ func (g *ChatGateway) startMediaRelay() error {
 			return fmt.Errorf("DESKTOP_TURN_URLS requires a TLS listener")
 		}
 	}
-	g.media, err = mediarelay.Start(relayConfig, g.transmitMedia)
+	g.media, err = mediarelay.StartBatched(relayConfig, g.transmitMedia)
 	if err != nil {
 		return err
 	}
@@ -80,12 +80,12 @@ func (g *ChatGateway) startMediaRelay() error {
 	return nil
 }
 
-func (g *ChatGateway) transmitMedia(ctx context.Context, owner string, bytes int, write func() error) error {
-	return g.meter.Transmit(ctx, owner, bytes, func() error {
-		if err := write(); err != nil {
+func (g *ChatGateway) transmitMedia(ctx context.Context, owner string, sizes []int, write func(int) error) error {
+	return g.meter.TransmitMedia(ctx, owner, sizes, func(i int) error {
+		if err := write(i); err != nil {
 			return err
 		}
-		g.traffic.record(bytes)
+		g.traffic.record(sizes[i])
 		return nil
 	})
 }

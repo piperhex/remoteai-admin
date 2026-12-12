@@ -9,19 +9,21 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	mathrand "math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/piperhex/remoteai-admin/internal/mediarelay"
 )
 
-func unusedAddress(t *testing.T) string {
+func unusedAddress(t *testing.T, exclude string) string {
 	t.Helper()
 	for attempt := 0; attempt < 50; attempt++ {
-		if address := availableAddress(); address != "" {
+		if address := availableAddress(); address != "" && address != exclude {
 			return address
 		}
 	}
@@ -30,7 +32,11 @@ func unusedAddress(t *testing.T) string {
 }
 
 func availableAddress() string {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	// Windows may allocate many consecutive TCP ports in a UDP exclusion
+	// range. Probe both protocols in the local fixture's shared_port range.
+	const first, count = 20000, 25000
+	port := strconv.Itoa(first + mathrand.IntN(count))
+	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", port))
 	if err != nil {
 		return ""
 	}
@@ -74,12 +80,18 @@ func testCertificate(t *testing.T) (string, string) {
 
 func startMeteredProxy(t *testing.T) [2]string {
 	t.Helper()
-	addresses := [2]string{unusedAddress(t), unusedAddress(t)}
+	plain := unusedAddress(t, "")
+	addresses := [2]string{plain, unusedAddress(t, plain)}
 	cert, key := testCertificate(t)
-	proxy, err := mediarelay.Start(mediarelay.Config{Listen: addresses[0], TLSListen: addresses[1],
+	proxy, err := mediarelay.StartBatched(mediarelay.Config{Listen: addresses[0], TLSListen: addresses[1],
 		Backend: os.Getenv("TURN_QUOTA_TEST_BACKEND"), Realm: "codex-switch", Secret: testSecret,
-		TLSCert: cert, TLSKey: key}, func(_ context.Context, _ string, _ int, write func() error) error {
-		return write()
+		TLSCert: cert, TLSKey: key}, func(_ context.Context, _ string, sizes []int, write func(int) error) error {
+		for i := range sizes {
+			if err := write(i); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		t.Fatal(err)

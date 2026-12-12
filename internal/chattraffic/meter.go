@@ -25,10 +25,12 @@ type Meter struct {
 	flushGate    contextGate
 	reservations contextGate
 	completions  contextGate
+	background   contextGate
 }
 
 func NewMeter(db *gorm.DB, client *redis.Client) *Meter {
 	return &Meter{db: db, redis: client, flushGate: make(contextGate, 1),
+		background:   make(contextGate, maxBackgroundRenewals),
 		reservations: make(contextGate, accountingConcurrency), completions: make(contextGate, accountingConcurrency)}
 }
 
@@ -55,12 +57,12 @@ func (meter *Meter) Transmit(ctx context.Context, owner string, bytes int, write
 	return meter.complete(ctx, value, ticket, true)
 }
 
-func (meter *Meter) openBudget(ctx context.Context, owner string, bytes int) (budget, string, error) {
-	epoch, err := readEpoch(ctx, meter.redis, owner)
+func (meter *Meter) openBudget(ctx context.Context, request budgetRequest) (budget, string, error) {
+	epoch, err := readEpoch(ctx, meter.redis, request.owner)
 	if err != nil {
 		return budget{}, "", err
 	}
-	value, err := allocate(meter.db.WithContext(ctx), owner, bytes)
+	value, err := allocate(meter.db.WithContext(ctx), request)
 	if err != nil {
 		return budget{}, "", err
 	}
@@ -162,6 +164,10 @@ func (meter *Meter) Close() error {
 		defer account.renew.unlock()
 		if grant := account.current.Load(); grant != nil {
 			result = errors.Join(result, meter.retire(ctx, grant.value))
+		}
+		if account.standby != nil {
+			result = errors.Join(result, meter.retire(ctx, account.standby.value))
+			account.standby = nil
 		}
 		return true
 	})

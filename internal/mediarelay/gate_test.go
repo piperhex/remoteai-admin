@@ -59,7 +59,8 @@ func TestMediaCannotBypassAuthenticationOrQuotaInEitherDirection(t *testing.T) {
 	writes, billed := 0, 0
 	blocked := false
 	quota := errors.New("quota exhausted")
-	p := &Proxy{config: testConfig, transmit: func(_ context.Context, owner string, bytes int, write func() error) error {
+	p := &Proxy{config: testConfig, context: t.Context()}
+	p.transmit = func(_ context.Context, owner string, bytes int, write func() error) error {
 		if owner != testOwner {
 			t.Fatal("wrong billed account")
 		}
@@ -68,9 +69,9 @@ func TestMediaCannotBypassAuthenticationOrQuotaInEitherDirection(t *testing.T) {
 		}
 		billed += bytes
 		return write()
-	}}
-	write := func() error { writes++; return nil }
-	if err := p.forward(g, frame, true, write); !errors.Is(err, errAuthentication) {
+	}
+	write := func([]byte) error { writes++; return nil }
+	if err := p.forwardFrames(g, [][]byte{frame}, true, write); !errors.Is(err, errAuthentication) {
 		t.Fatal(err)
 	}
 	if _, _, err := g.inspect(authFrame(t, Issue(testConfig.Secret, testOwner, time.Now().Add(time.Minute))),
@@ -78,13 +79,13 @@ func TestMediaCannotBypassAuthenticationOrQuotaInEitherDirection(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, direction := range []bool{true, false} {
-		if err := p.forward(g, frame, direction, write); err != nil {
+		if err := p.forwardFrames(g, [][]byte{frame}, direction, write); err != nil {
 			t.Fatal(err)
 		}
 	}
 	blocked = true
 	for _, direction := range []bool{true, false} {
-		if err := p.forward(g, frame, direction, write); !errors.Is(err, quota) {
+		if err := p.forwardFrames(g, [][]byte{frame}, direction, write); !errors.Is(err, quota) {
 			t.Fatal(err)
 		}
 	}

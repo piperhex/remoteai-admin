@@ -19,10 +19,14 @@ type budget struct {
 	Closed               bool
 }
 
-func allocate(db *gorm.DB, owner string, required int) (budget, error) {
+func allocate(db *gorm.DB, request budgetRequest) (budget, error) {
+	owner, required := request.owner, request.bytes
 	now := time.Now()
 	value := budget{ID: uuid.NewString(), UserID: owner, HourStart: now.UTC().Truncate(time.Hour),
 		ExpiresAt: now.Add(budgetLifetime), Bytes: budgetBytes}
+	if request.media {
+		value.Bytes = mediaGrantBytes
+	}
 	// Never spend a previous month's grant, including the last five seconds before midnight.
 	value.ExpiresAt = minTime(value.ExpiresAt, value.HourStart.Add(time.Hour))
 	err := db.Transaction(func(tx *gorm.DB) error {

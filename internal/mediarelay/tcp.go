@@ -1,6 +1,7 @@
 package mediarelay
 
 import (
+	"bufio"
 	"net"
 	"time"
 )
@@ -56,15 +57,16 @@ func (p *Proxy) copyTCP(key string, c *connection, fromClient bool) {
 	if fromClient {
 		source, target = c.client, c.backend
 	}
+	reader := bufio.NewReaderSize(source, batchBytes)
 	for {
 		if err := source.SetReadDeadline(time.Now().Add(idleTimeout)); err != nil {
 			return
 		}
-		frame, err := readFrame(source)
+		frames, err := readFrames(reader)
 		if err != nil {
 			return
 		}
-		err = p.forward(&c.gate, frame, fromClient, func() error {
+		err = p.forwardFrames(&c.gate, frames, fromClient, func(frame []byte) error {
 			if err := target.SetWriteDeadline(time.Now().Add(connectTimeout)); err != nil {
 				return err
 			}

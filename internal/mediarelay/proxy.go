@@ -22,19 +22,20 @@ type Config struct {
 
 // Proxy exposes coturn only through metered listeners. Its backend must never be publicly reachable.
 type Proxy struct {
-	config       Config
-	transmit     Transmit
-	backend      *net.UDPAddr
-	udp          net.PacketConn
-	tcp, tls     net.Listener
-	mu           sync.Mutex
-	closed       bool
-	connections  map[string]*connection
-	workers      sync.WaitGroup
-	context      context.Context
-	cancel       context.CancelFunc
-	certificates *certificates
-	udpBudget    udpBudget
+	config        Config
+	transmit      Transmit
+	transmitBatch TransmitBatch
+	backend       *net.UDPAddr
+	udp           net.PacketConn
+	tcp, tls      net.Listener
+	mu            sync.Mutex
+	closed        bool
+	connections   map[string]*connection
+	workers       sync.WaitGroup
+	context       context.Context
+	cancel        context.CancelFunc
+	certificates  *certificates
+	udpBudget     udpBudget
 }
 
 type connection struct {
@@ -49,10 +50,19 @@ type connection struct {
 }
 
 func Start(config Config, transmit Transmit) (*Proxy, error) {
-	if len(config.Secret) < 32 || config.Realm == "" || config.Backend == "" || transmit == nil {
+	return start(config, transmit, nil)
+}
+
+// StartBatched authorizes adjacent, already available media on one authenticated connection and direction.
+func StartBatched(config Config, transmit TransmitBatch) (*Proxy, error) {
+	return start(config, nil, transmit)
+}
+
+func start(config Config, single Transmit, batch TransmitBatch) (*Proxy, error) {
+	if len(config.Secret) < 32 || config.Realm == "" || config.Backend == "" || (single == nil && batch == nil) {
 		return nil, errors.New("invalid media relay configuration")
 	}
-	p := &Proxy{config: config, transmit: transmit, connections: map[string]*connection{}}
+	p := &Proxy{config: config, transmit: single, transmitBatch: batch, connections: map[string]*connection{}}
 	p.context, p.cancel = context.WithCancel(context.Background())
 	backend, err := net.ResolveUDPAddr("udp", config.Backend)
 	if err != nil {

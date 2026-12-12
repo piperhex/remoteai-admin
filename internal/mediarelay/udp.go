@@ -62,12 +62,14 @@ func (p *Proxy) forwardUDP(key string, c *connection, address net.Addr) {
 	if address != nil {
 		queue = c.download
 	}
+	defer queue.report(address == nil)
 	for {
 		packet := queue.pop(c.done)
 		if packet == nil {
 			return
 		}
-		err := p.forward(&c.gate, packet, address == nil, func() error {
+		frames, bytes := queue.drain(packet)
+		err := p.forwardFrames(&c.gate, frames, address == nil, func(packet []byte) error {
 			select {
 			case <-c.done:
 				return context.Canceled
@@ -82,7 +84,7 @@ func (p *Proxy) forwardUDP(key string, c *connection, address net.Addr) {
 			}
 			return writeFrame(c.backend, packet)
 		})
-		queue.release(len(packet))
+		queue.release(bytes)
 		if err != nil {
 			return
 		}
