@@ -1,8 +1,6 @@
 module github.com/piperhex/remoteai-admin
 
-go 1.25.0
-
-toolchain go1.26.8
+go 1.26.11
 
 require (
 	github.com/SherClockHolmes/webpush-go v1.4.0

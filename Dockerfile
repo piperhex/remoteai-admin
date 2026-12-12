@@ -16,7 +16,7 @@ RUN --mount=type=cache,target=/root/.npm npm ci \
     --ignore-scripts --no-audit --no-fund --registry=$NPM_REGISTRY
 RUN npm run build
 
-FROM golang:1.26.8-alpine AS build
+FROM golang:1.26.11-alpine AS build
 WORKDIR /source
 ARG GOPROXY=https://proxy.golang.org,direct
 ENV CGO_ENABLED=0
