@@ -54,6 +54,7 @@ services:
       - name: codex-switch-protected
         paths:
           - /sync
+          - /api/v1/mind-maps
           - /api/mailbox
           - /browser-profiles
           - /lounge/ticket

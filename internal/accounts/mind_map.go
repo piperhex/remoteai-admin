@@ -4,15 +4,12 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"reflect"
 	"regexp"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/piperhex/remoteai-admin/internal/content"
 	"github.com/piperhex/remoteai-admin/internal/platform"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 var nodeKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
@@ -38,14 +35,15 @@ type mapUpdate struct {
 	Device   string    `json:"device"`
 	Have     []string  `json:"have"`
 }
-type mapRow struct {
-	OwnerID  string              `gorm:"primaryKey" json:"-"`
+
+// MapContent is shared by the legacy workbook and the individually revisioned files.
+type MapContent struct {
+	Name     string              `json:"name"`
+	Modified int64               `json:"modified"`
 	Revision int64               `json:"revision"`
 	Document *mapTopic           `gorm:"serializer:json;type:jsonb" json:"document"`
 	Replicas map[string][]string `gorm:"serializer:json;type:jsonb" json:"replicas"`
 }
-
-func (mapRow) TableName() string { return "mind_maps" }
 
 type mapValidation struct {
 	content.MindMapLimits
@@ -95,42 +93,24 @@ func (s *service) mindMap(c *gin.Context) (interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
-	var input mapUpdate
+	key := c.Param("id")
+	var input mapChange
+	var body any = &input
+	if key == "" {
+		body = &input.mapUpdate
+	}
 	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, limits.RequestMaxKiB*1024))
 	decoder.DisallowUnknownFields()
 	check := mapValidation{limits, map[string]bool{}, map[string]bool{}}
-	if decoder.Decode(&input) != nil || decoder.Decode(new(interface{})) != io.EOF || !nodeKey.MatchString(input.Device) ||
+	if decoder.Decode(body) != nil || decoder.Decode(new(interface{})) != io.EOF || !input.valid(key) ||
 		input.Revision < 0 || len(input.Have) > limits.AttachmentLimit ||
 		(input.Document != nil && !check.validateTopic(input.Document, 0)) {
 		return nil, platform.NewError(400, "client.mindMap.invalid")
 	}
-	row := mapRow{OwnerID: platform.User(c).ID, Replicas: map[string][]string{}}
-	conflict := false
-	err = s.deps.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
-			return err
-		}
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, "owner_id = ?", row.OwnerID).Error; err != nil {
-			return err
-		}
-		if input.Document != nil && !reflect.DeepEqual(input.Document, row.Document) {
-			if input.Revision != row.Revision {
-				conflict = true
-				return nil
-			}
-			row.Document = input.Document
-			row.Revision++
-		}
-		if row.Document != nil && input.Document == nil {
-			row.Document.collectAssets(check.assets)
-		}
-		row.updateReplicas(input, check.assets)
-		return tx.Save(&row).Error
-	})
-	return gin.H{"revision": row.Revision, "document": row.Document, "replicas": row.Replicas, "conflict": conflict}, err
+	return s.exchangeMap(c, key, input, check.assets)
 }
 
-func (r *mapRow) updateReplicas(input mapUpdate, assets map[string]bool) {
+func (r *MapContent) updateReplicas(input mapUpdate, assets map[string]bool) {
 	if r.Replicas == nil {
 		r.Replicas = map[string][]string{}
 	}

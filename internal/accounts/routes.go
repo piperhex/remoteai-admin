@@ -18,6 +18,9 @@ func Register(router *gin.Engine, deps *platform.Dependencies) error {
 	s.registerSync(sync)
 	sync.GET("/mind-map/limits", noStore, endpoint(s.mindMapLimits))
 	sync.PUT("/mind-map", noStore, endpoint(s.mindMap))
+	maps := router.Group("/api/v1/mind-maps", deps.RequireAuth(), noStore)
+	maps.GET("", endpoint(s.listMaps))
+	maps.PUT("/:id", endpoint(s.mindMap))
 	s.registerOfficialUsage(router.Group("/official-usage", deps.RequireAuth()),
 		deps.RequirePermissions("self.accounts.read"))
 	s.registerAdmin(router.Group("/admin/api", deps.RequireAuth()))
