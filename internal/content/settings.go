@@ -178,6 +178,9 @@ var titleModelPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$
 func defaultTitleSettings() gin.H { return gin.H{"model": "gpt-5.6-luna", "effort": "low"} }
 func defaultChatPolicy() map[string]interface{} {
 	result := map[string]interface{}{"titleSettings": defaultTitleSettings()}
+	for name, field := range mindMapFields {
+		result[name] = field.fallback
+	}
 	for _, field := range policyFields {
 		result[field.Name] = field.Default
 	}
@@ -210,7 +213,12 @@ func parseChatPolicy(record map[string]interface{}) (map[string]interface{}, err
 	if record == nil {
 		return nil, errors.New("invalid chat settings")
 	}
+	limits, err := mapSettings(record)
+	if err != nil {
+		return nil, err
+	}
 	result := defaultChatPolicy()
+	maps.Copy(result, limits)
 	for _, field := range policyFields {
 		value, present := record[field.Name]
 		if !present && field.Optional {
@@ -289,6 +297,10 @@ func (s *service) updateChatPolicy(c *gin.Context) {
 	}
 	configured := configuredChatPolicy(policy, input)
 	err = s.deps.DB.Transaction(func(tx *gorm.DB) error {
+		if err := preserveMapLimits(tx, input, configured); err != nil {
+			return err
+		}
+		maps.Copy(policy, configured)
 		if err := tx.Save(&chatSettings{Id: "current", Policy: configured}).Error; err != nil {
 			return err
 		}

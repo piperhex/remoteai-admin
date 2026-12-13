@@ -9,12 +9,11 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/piperhex/remoteai-admin/internal/content"
 	"github.com/piperhex/remoteai-admin/internal/platform"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
-
-const mapBodyLimit = 512 * 1024
 
 var nodeKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 var mapAssetKey = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -48,42 +47,66 @@ type mapRow struct {
 
 func (mapRow) TableName() string { return "mind_maps" }
 
-func validateTopic(n *mapTopic, ids, assets map[string]bool, depth int) bool {
-	if depth > 64 || len(ids) >= 4000 || ids[n.ID] || !nodeKey.MatchString(n.ID) || len(n.Topic) > 16384 ||
+type mapValidation struct {
+	content.MindMapLimits
+	ids, assets map[string]bool
+}
+
+func (v mapValidation) validateTopic(n *mapTopic, depth int) bool {
+	if depth > 64 || len(v.ids) >= v.NodeLimit || v.ids[n.ID] || !nodeKey.MatchString(n.ID) || len(n.Topic) > 16384 ||
 		(n.Direction != nil && (*n.Direction < 0 || *n.Direction > 1)) {
 		return false
 	}
-	ids[n.ID] = true
+	v.ids[n.ID] = true
 	for _, f := range n.Files {
 		if !mapAssetKey.MatchString(f.Hash) || f.Name == "" || len(f.Name) > 1024 || strings.ContainsAny(f.Name, "/\\\x00") ||
-			len(f.Mime) > 128 || f.Size < 0 || f.Size > 16*1024*1024 {
+			len(f.Mime) > 128 || f.Size < 0 || f.Size > v.AttachmentMaxMiB*1024*1024 {
 			return false
 		}
-		assets[f.Hash] = true
-		if len(assets) > 256 {
+		v.assets[f.Hash] = true
+		if len(v.assets) > v.AttachmentLimit {
 			return false
 		}
 	}
 	for i := range n.Children {
-		if !validateTopic(&n.Children[i], ids, assets, depth+1) {
+		if !v.validateTopic(&n.Children[i], depth+1) {
 			return false
 		}
 	}
 	return true
 }
+
+func (s *service) mindMapLimits(c *gin.Context) (interface{}, error) {
+	return content.ReadMindMapLimits(c.Request.Context(), s.deps)
+}
+
+// Existing workbooks and their inventories remain readable after a limit is lowered.
+func (n *mapTopic) collectAssets(assets map[string]bool) {
+	for _, file := range n.Files {
+		assets[file.Hash] = true
+	}
+	for i := range n.Children {
+		n.Children[i].collectAssets(assets)
+	}
+}
+
 func (s *service) mindMap(c *gin.Context) (interface{}, error) {
+	limits, err := content.ReadMindMapLimits(c.Request.Context(), s.deps)
+	if err != nil {
+		return nil, err
+	}
 	var input mapUpdate
-	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, mapBodyLimit))
+	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, limits.RequestMaxKiB*1024))
 	decoder.DisallowUnknownFields()
-	assets := map[string]bool{}
+	check := mapValidation{limits, map[string]bool{}, map[string]bool{}}
 	if decoder.Decode(&input) != nil || decoder.Decode(new(interface{})) != io.EOF || !nodeKey.MatchString(input.Device) ||
-		input.Revision < 0 || len(input.Have) > 256 ||
-		(input.Document != nil && !validateTopic(input.Document, map[string]bool{}, assets, 0)) {
+		input.Revision < 0 || len(input.Have) > limits.AttachmentLimit ||
+		(input.Document != nil && !check.validateTopic(input.Document, 0)) {
 		return nil, platform.NewError(400, "client.mindMap.invalid")
 	}
 	row := mapRow{OwnerID: platform.User(c).ID, Replicas: map[string][]string{}}
 	conflict := false
-	err := s.deps.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+	err = s.deps.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
 			return err
 		}
@@ -99,9 +122,9 @@ func (s *service) mindMap(c *gin.Context) (interface{}, error) {
 			row.Revision++
 		}
 		if row.Document != nil && input.Document == nil {
-			validateTopic(row.Document, map[string]bool{}, assets, 0)
+			row.Document.collectAssets(check.assets)
 		}
-		row.updateReplicas(input, assets)
+		row.updateReplicas(input, check.assets)
 		return tx.Save(&row).Error
 	})
 	return gin.H{"revision": row.Revision, "document": row.Document, "replicas": row.Replicas, "conflict": conflict}, err
