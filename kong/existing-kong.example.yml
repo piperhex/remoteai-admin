@@ -55,6 +55,7 @@ services:
         paths:
           - /sync
           - /api/v1/mind-maps
+          - /api/v1/notes
           - /api/mailbox
           - /browser-profiles
           - /lounge/ticket
