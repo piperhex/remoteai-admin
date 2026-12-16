@@ -143,6 +143,9 @@ var mindMapFilesSchema string
 //go:embed 046_note_directory.sql
 var noteDirectorySchema string
 
+//go:embed 047_board_directory.sql
+var boardDirectorySchema string
+
 // InitializeEmpty never changes existing tables, constraints, indexes, or customer data.
 // Existing deployments continue to apply the versioned sql migrations.
 func InitializeEmpty(db *gorm.DB) error {
@@ -291,6 +294,9 @@ func InitializeEmpty(db *gorm.DB) error {
 		if err := tx.Exec(mindMapFilesSchema).Error; err != nil {
 			return err
 		}
-		return tx.Exec(noteDirectorySchema).Error
+		if err := tx.Exec(noteDirectorySchema).Error; err != nil {
+			return err
+		}
+		return tx.Exec(boardDirectorySchema).Error
 	})
 }

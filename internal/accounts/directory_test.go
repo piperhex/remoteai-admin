@@ -13,14 +13,24 @@ import (
 )
 
 const notesPath = "/api/v1/notes"
+const boardsPath = "/api/v1/boards"
+
+func TestBoardAuthenticationAndStrictDirectoryContract(t *testing.T) {
+	checkStrictDirectory(t, boardsPath)
+}
 
 func TestNoteAuthenticationAndStrictDirectoryContract(t *testing.T) {
+	checkStrictDirectory(t, notesPath)
+}
+
+func checkStrictDirectory(t *testing.T, base string) {
+	t.Helper()
 	engine := gin.New()
 	if err := Register(engine, &platform.Dependencies{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range []string{"GET", "PUT"} {
-		path := notesPath
+		path := base
 		if method == "PUT" {
 			path += "/" + newID()
 		}
@@ -33,18 +43,28 @@ func TestNoteAuthenticationAndStrictDirectoryContract(t *testing.T) {
 	version := strings.Repeat("a", 64)
 	good := fmt.Sprintf(`{"revision":0,"title":"Work","versionKey":"%s"`, version)
 	for _, body := range []string{good + `,"body":"private"}`, good + `,"content":"private"}`,
-		good + `,"document":{}}`, good + `,"owner":"bob"}`, good + `,"deleted":true}`, good + "}{}",
+		good + `,"elements":[{"text":"private"}]}`, good + `,"files":{"id":"private"}}`,
+		good + `,"salt":"private"}`, good + `,"appState":{}}`, good + `,"scene":"private"}`, good + `,"document":{}}`, good + `,"owner":"bob"}`, good + `,"deleted":true}`, good + "}{}",
 		`{"deleted":true}`, `{"revision":-1,"deleted":true}`, `{"revision":1,"versionKey":"invalid","title":"s"}`,
 		strings.Replace(good, "Work", "a\\nb", 1) + "}", strings.Replace(good, "Work", strings.Repeat("a", 129), 1) + "}",
-		strings.Repeat(" ", maxNoteRequest) + good + "}"} {
+		strings.Repeat(" ", maxDirectoryRequest) + good + "}"} {
 		c := mapRequest(newID(), newID(), body)
-		if _, err := (&service{}).updateNote(c); err == nil || strings.Contains(err.Error(), "private") {
+		if _, err := (documentDirectory{}).update(c); err == nil || strings.Contains(err.Error(), "private") {
 			t.Fatal("invalid directory request was accepted or echoed")
 		}
 	}
 }
 
 func TestNoteDirectoryIsolationRevisionsAndTombstones(t *testing.T) {
+	checkRevisions(t, notesPath, "note_directory")
+}
+
+func TestBoardDirectoryIsolationRevisionsAndTombstones(t *testing.T) {
+	checkRevisions(t, boardsPath, "board_directory")
+}
+
+func checkRevisions(t *testing.T, base, table string) {
+	t.Helper()
 	owner, other, id := newID(), newID(), newID()
 	test := newMapTestService(t, owner, other)
 	current := owner
@@ -56,13 +76,13 @@ func TestNoteDirectoryIsolationRevisionsAndTombstones(t *testing.T) {
 		t.Fatal(err)
 	}
 	type result struct {
-		Entry    noteEntry
-		Entries  []noteEntry
+		Entry    directoryEntry
+		Entries  []directoryEntry
 		Conflict bool
 	}
 	call := func(body string, code int) result {
 		t.Helper()
-		path, method := notesPath, "GET"
+		path, method := base, "GET"
 		if body != "" {
 			path, method = path+"/"+id, "PUT"
 		}
@@ -84,6 +104,14 @@ func TestNoteDirectoryIsolationRevisionsAndTombstones(t *testing.T) {
 	}
 	call(`{"body":"private"}`, 400)
 	first := call(change(0, "a"), 200)
+	if base == boardsPath {
+		// A legacy client on the same account must never see or change boards through /notes.
+		base = notesPath
+		if len(call("", 200).Entries) != 0 || call(change(0, "d"), 200).Entry.Revision != 1 {
+			t.Fatal("boards leaked into notes")
+		}
+		base = boardsPath
+	}
 	if first.Entry.ID != id || first.Entry.Revision != 1 || first.Entry.Modified == 0 || first.Conflict {
 		t.Fatal(first)
 	}
@@ -114,15 +142,15 @@ func TestNoteDirectoryIsolationRevisionsAndTombstones(t *testing.T) {
 		t.Fatal(deleted)
 	}
 	if !call(change(3, "a"), 200).Conflict {
-		t.Fatal("resurrected note")
+		t.Fatal("resurrected document")
 	}
 	current = other
 	if call("", 200).Entries[0].VersionKey != strings.Repeat("c", 64) {
 		t.Fatal("cross-account mutation")
 	}
 	var columns []string
-	err := test.s.deps.DB.Raw("SELECT column_name FROM information_schema.columns " +
-		"WHERE table_name='note_directory' ORDER BY column_name").Scan(&columns).Error
+	err := test.s.deps.DB.Raw("SELECT column_name FROM information_schema.columns "+
+		"WHERE table_schema='public' AND table_name=? ORDER BY column_name", table).Scan(&columns).Error
 	if err != nil || strings.Join(columns, ",") != "deleted,id,modified,owner_id,revision,title,version_key" {
 		t.Fatal(err, columns)
 	}

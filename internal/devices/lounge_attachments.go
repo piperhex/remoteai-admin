@@ -16,7 +16,7 @@ func (g *ChatGateway) connectAttachment(client *peer, identity chatIdentity, fra
 		return errors.New("invalid attachment request")
 	}
 	owner, device, fileID, err := g.service.deps.LoungeAttachment(grant, identity.owner)
-	if err != nil || mindMapID.MatchString(fileID) || noteID.MatchString(fileID) {
+	if err != nil || mindMapID.MatchString(fileID) || noteID.MatchString(fileID) || boardID.MatchString(fileID) {
 		client.send(platform.JSON{"type": "attachment-unavailable", "id": request, "reason": "grant"}, nil)
 		return nil
 	}

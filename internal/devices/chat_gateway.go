@@ -162,7 +162,10 @@ func (g *ChatGateway) receive(client *peer, state *chatConnection, message platf
 			return g.connectMindMap(client, *state.identity, message)
 		}
 		if state.identity.role == "lounge" && message["type"] == "note-connect" {
-			return g.connectNote(client, *state.identity, message)
+			return g.connectReplica(client, *state.identity, message, noteID)
+		}
+		if state.identity.role == "lounge" && message["type"] == "board-connect" {
+			return g.connectReplica(client, *state.identity, message, boardID)
 		}
 		if state.identity.role == "lounge" && message["type"] == "attachment-connect" {
 			return g.connectAttachment(client, *state.identity, message)

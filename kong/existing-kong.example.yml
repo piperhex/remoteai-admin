@@ -56,6 +56,7 @@ services:
           - /sync
           - /api/v1/mind-maps
           - /api/v1/notes
+          - /api/v1/boards
           - /api/mailbox
           - /browser-profiles
           - /lounge/ticket
