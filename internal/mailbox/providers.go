@@ -35,6 +35,8 @@ const operationTimeout = 35 * time.Second
 const transferTimeout = 2 * time.Minute
 
 type service struct {
+	tokens     accessTokens
+	sessions   imapPool
 	dateOrders dateOrderCache
 	dateFacts  dateFacts
 	deps       *platform.Dependencies

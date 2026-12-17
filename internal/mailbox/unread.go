@@ -28,11 +28,13 @@ func (s *service) observe(ctx context.Context, a account, after map[string]strin
 	if err != nil {
 		return observation{}
 	}
-	conn, closeConn, err := s.openIMAP(ctx, a, credential)
+	lease, err := s.checkout(ctx, a, credential, metadataIMAP)
 	if err != nil {
 		return observation{}
 	}
-	defer closeConn()
+	success := false
+	defer func() { lease.release(success) }()
+	conn := lease.conn
 	status, err := inboxStatus(conn)
 	if err != nil {
 		return observation{}
@@ -43,6 +45,7 @@ func (s *service) observe(ctx context.Context, a account, after map[string]strin
 		result.update, _ = arrivals(conn, status, after[a.ID], cut)
 	}
 	result.count = cut.unreadCount(conn, status)
+	success = result.count != nil
 	if status.UidValidity != 0 && status.UidNext != 0 {
 		result.version = fmt.Sprintf("%d.%d.%d.%d", status.UidValidity, status.UidNext, status.Messages, status.Unseen)
 		if !cut.before.IsZero() {

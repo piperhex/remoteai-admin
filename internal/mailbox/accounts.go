@@ -73,6 +73,9 @@ func (s *service) saveAccount(ctx context.Context, requested account, credential
 		}
 		return tx.Save(&row).Error
 	})
+	if err == nil {
+		s.retireMailbox(row)
+	}
 	return row, err
 }
 

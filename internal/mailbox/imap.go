@@ -41,6 +41,9 @@ func (s *service) openIMAP(ctx context.Context, a account, credential mailCreden
 	err = authenticateIMAP(c, providers[a.Provider], a.Email, credential)
 	if err != nil {
 		closeConn()
+		if credential.method == oauth && a.ID != "" && ctx.Err() == nil {
+			s.retireMailbox(a)
+		}
 		return nil, nil, err
 	}
 	return c, closeConn, nil

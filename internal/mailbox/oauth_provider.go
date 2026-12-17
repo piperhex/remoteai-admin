@@ -55,8 +55,23 @@ func (opts oauthSettings) consentURL(flow oauthFlow, state string) string {
 }
 
 type oauthTokens struct {
-	Access  string `json:"access_token"`
-	Refresh string `json:"refresh_token"`
+	Access    string       `json:"access_token"`
+	Refresh   string       `json:"refresh_token"`
+	ExpiresIn grantSeconds `json:"expires_in"`
+}
+
+type grantSeconds int64
+
+// Expiry is only a cache hint. An absent or malformed hint must not reject a usable login.
+func (s *grantSeconds) UnmarshalJSON(raw []byte) error {
+	var number json.Number
+	*s = 0
+	if json.Unmarshal(raw, &number) == nil {
+		if value, err := number.Int64(); err == nil {
+			*s = grantSeconds(value)
+		}
+	}
+	return nil
 }
 
 var tokenHTTP = http.Client{
@@ -96,14 +111,11 @@ func (s *service) oauthAccessToken(ctx context.Context, a account, refresh strin
 	if !ok {
 		return "", unavailable()
 	}
-	tokens, err := opts.exchange(ctx, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
-	if err != nil {
-		return "", err
-	}
-	if tokens.Refresh != "" && tokens.Refresh != refresh {
-		if err := s.replaceSecret(ctx, a, refresh, tokens.Refresh); err != nil {
-			return "", err
+	return s.tokens.access(ctx, opts.tokenKey(a, refresh), func(ctx context.Context) (oauthTokens, error) {
+		tokens, err := opts.exchange(ctx, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})
+		if err == nil && tokens.Refresh != "" && tokens.Refresh != refresh {
+			err = s.replaceSecret(ctx, a, refresh, tokens.Refresh)
 		}
-	}
-	return tokens.Access, nil
+		return tokens, err
+	})
 }

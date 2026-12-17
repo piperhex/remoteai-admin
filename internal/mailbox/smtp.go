@@ -124,6 +124,9 @@ func (s *service) openSMTP(ctx context.Context, a account, credential mailCreden
 	_, mechanisms := c.Extension("AUTH")
 	if err = c.Auth(smtpAuth(endpoint.host, a.Email, credential, mechanisms)); err != nil {
 		closeConn()
+		if credential.method == oauth && a.ID != "" && ctx.Err() == nil {
+			s.retireMailbox(a)
+		}
 		return nil, nil, authFailed()
 	}
 	return c, closeConn, nil

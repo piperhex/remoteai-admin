@@ -97,23 +97,34 @@ func fetchFolders(c *client.Client, options folderListOptions) ([]folder, error)
 	if err != nil || status.Err() != nil {
 		return nil, unavailable()
 	}
-	for i, f := range listing.folders {
-		if options.bulkStatus {
+	if options.bulkStatus {
+		for i, f := range listing.folders {
 			listing.folders[i].Total = listing.totals[f.ID]
-			continue
-		}
-		box, err := c.Status(f.ID, []imap.StatusItem{imap.StatusMessages})
-		if err != nil {
-			continue
-		}
-		if _, ok := box.Items[imap.StatusMessages]; ok {
-			listing.folders[i].Total = &box.Messages
 		}
 	}
 	return listing.folders, nil
 }
 
 func listFolders(c *client.Client) ([]folder, error) {
+	folders, pending, err := availableFolders(c)
+	if err != nil || !pending {
+		return folders, err
+	}
+	for i, f := range folders {
+		box, err := c.Status(f.ID, []imap.StatusItem{imap.StatusMessages})
+		if err != nil {
+			continue
+		}
+		if _, ok := box.Items[imap.StatusMessages]; ok {
+			folders[i].Total = &box.Messages
+		}
+	}
+	return folders, nil
+}
+
+// Return selectable folders in a single LIST when possible. A client that opts in
+// can render the directory before the slower per-folder STATUS fallback.
+func availableFolders(c *client.Client) ([]folder, bool, error) {
 	var options folderListOptions
 	options.bulkStatus, _ = c.Support("LIST-STATUS")
 	options.specialUse, _ = c.Support("SPECIAL-USE")
@@ -123,10 +134,11 @@ func listFolders(c *client.Client) ([]folder, error) {
 		folders, err = fetchFolders(c, options)
 	}
 	if err != nil && options.specialUse {
-		folders, err = fetchFolders(c, folderListOptions{})
+		options = folderListOptions{}
+		folders, err = fetchFolders(c, options)
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	slices.SortFunc(folders, func(a, b folder) int {
 		if strings.EqualFold(a.ID, "INBOX") && !strings.EqualFold(b.ID, "INBOX") {
@@ -137,5 +149,5 @@ func listFolders(c *client.Client) ([]folder, error) {
 		}
 		return strings.Compare(a.Name, b.Name)
 	})
-	return folders, nil
+	return folders, !options.bulkStatus && len(folders) > 0, nil
 }

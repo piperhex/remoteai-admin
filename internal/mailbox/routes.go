@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"time"
 
 	"github.com/emersion/go-imap/client"
 	"github.com/gin-gonic/gin"
@@ -25,13 +24,13 @@ func Register(router *gin.Engine, deps *platform.Dependencies) error {
 	r.DELETE("/notifications", s.unsubscribePush)
 	r.POST("/accounts", s.connectAccount)
 	r.DELETE("/accounts/:id", s.disconnect)
-	r.GET("/accounts/:id/folders", s.imapRequest(accountFolders))
-	r.GET("/accounts/:id/messages", s.imapRequest(s.accountMessages))
-	r.GET("/accounts/:id/messages/:uid", s.imapRequest(accountMessage))
-	r.GET("/accounts/:id/messages/:uid/preview", s.imapRequest(accountMessagePreview))
-	r.POST("/accounts/:id/messages/:uid/read", s.imapRequest(accountMessageRead))
+	r.GET("/accounts/:id/folders", s.imapRequest(accountFolders, metadataIMAP))
+	r.GET("/accounts/:id/messages", s.imapRequest(s.accountMessages, messageIMAP))
+	r.GET("/accounts/:id/messages/:uid", s.imapRequest(accountMessage, messageIMAP))
+	r.GET("/accounts/:id/messages/:uid/preview", s.imapRequest(accountMessagePreview, messageIMAP))
+	r.POST("/accounts/:id/messages/:uid/read", s.imapRequest(accountMessageRead, messageIMAP))
 	const attachmentRoute = "/accounts/:id/messages/:uid/attachments/:part"
-	attachment := s.imapRequest(accountAttachment, transferTimeout)
+	attachment := s.imapRequest(accountAttachment, transferIMAP)
 	r.GET(attachmentRoute, attachment)
 	r.HEAD(attachmentRoute, attachment)
 	r.POST("/accounts/:id/send", s.send)
@@ -41,7 +40,11 @@ func Register(router *gin.Engine, deps *platform.Dependencies) error {
 	return nil
 }
 
-func accountFolders(_ *gin.Context, conn *client.Client, _ mailboxSource) (interface{}, error) {
+func accountFolders(c *gin.Context, conn *client.Client, _ mailboxSource) (interface{}, error) {
+	if c.Query("counts") == "quick" {
+		folders, pending, err := availableFolders(conn)
+		return gin.H{"folders": folders, "countsPending": pending}, err
+	}
 	result, err := listFolders(conn)
 	return gin.H{"folders": result}, err
 }
@@ -159,6 +162,9 @@ func (s *service) disconnect(c *gin.Context) {
 	a, err := s.lookup(ctx, platform.User(c).ID, c.Param("id"))
 	if err == nil {
 		err = s.deps.DB.WithContext(ctx).Where("owner_id = ? AND id = ?", a.OwnerID, a.ID).Delete(&account{}).Error
+		if err == nil {
+			s.retireMailbox(a)
+		}
 	}
 	platform.Respond(c, gin.H{}, err)
 }
@@ -184,10 +190,10 @@ func sourceFor(a account, credential mailCredential) mailboxSource {
 
 type imapOperation func(*gin.Context, *client.Client, mailboxSource) (interface{}, error)
 
-func (s *service) imapRequest(operation imapOperation, limits ...time.Duration) gin.HandlerFunc {
+func (s *service) imapRequest(operation imapOperation, purpose imapPurpose) gin.HandlerFunc {
 	timeout := operationTimeout
-	if len(limits) == 1 {
-		timeout = limits[0]
+	if purpose == transferIMAP {
+		timeout = transferTimeout
 	}
 	return func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
@@ -197,13 +203,15 @@ func (s *service) imapRequest(operation imapOperation, limits ...time.Duration) 
 			platform.Respond(c, nil, err)
 			return
 		}
-		conn, closeConn, err := s.openIMAP(ctx, a, credential)
+		lease, err := s.checkout(ctx, a, credential, purpose)
 		if err != nil {
 			platform.Respond(c, nil, err)
 			return
 		}
-		defer closeConn()
-		result, err := operation(c, conn, sourceFor(a, credential))
+		success := false
+		defer func() { lease.release(success) }()
+		result, err := operation(c, lease.conn, sourceFor(a, credential))
+		success = err == nil
 		if file, ok := result.(*downloadedAttachment); ok && err == nil {
 			file.serve(c)
 			return

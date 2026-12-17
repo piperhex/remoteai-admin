@@ -99,7 +99,7 @@ func TestPostgresOwnershipRotationAndDisconnect(t *testing.T) {
 	}
 	download := gin.New()
 	download.Use(func(c *gin.Context) { c.Set("principal", &platform.Principal{ID: other}) })
-	download.GET("/accounts/:id/messages/:uid/attachments/:part", s.imapRequest(accountAttachment, transferTimeout))
+	download.GET("/accounts/:id/messages/:uid/attachments/:part", s.imapRequest(accountAttachment, transferIMAP))
 	notOwner := httptest.NewRecorder()
 	download.ServeHTTP(notOwner, httptest.NewRequest("GET", "/accounts/"+a.ID+"/messages/1.4/attachments/2", nil))
 	if notOwner.Code != http.StatusNotFound {

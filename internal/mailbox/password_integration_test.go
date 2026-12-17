@@ -68,7 +68,7 @@ func TestGmailAppPasswordReconnect(t *testing.T) {
 	router := gin.New()
 	router.Use(func(c *gin.Context) { c.Set("principal", &platform.Principal{ID: owner}) })
 	router.POST("/accounts", s.connectAccount)
-	router.GET("/accounts/:id/folders", s.imapRequest(accountFolders))
+	router.GET("/accounts/:id/folders", s.imapRequest(accountFolders, metadataIMAP))
 	link := func(code string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		body := fmt.Sprintf(`{"provider":"gmail","authMethod":"appPassword","email":%q,"authorizationCode":%q}`, email, code)
@@ -91,8 +91,13 @@ func TestGmailAppPasswordReconnect(t *testing.T) {
 	verifyGmailReconnect(t, s, original)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest("GET", "/accounts/"+original.ID+"/folders", nil))
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "INBOX") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "INBOX") || strings.Contains(w.Body.String(), "countsPending") {
 		t.Fatal("could not use linked mailbox after reconnect", w.Code)
+	}
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest("GET", "/accounts/"+original.ID+"/folders?counts=quick", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "INBOX") || !strings.Contains(w.Body.String(), `"countsPending":true`) {
+		t.Fatal("quick listing should defer individual folder counts", w.Code)
 	}
 	reconnected, err := s.saveAccount(t.Context(), original, mailCredential{method: oauth, secret: "fresh-refresh-token"})
 	if err != nil || reconnected.ID != original.ID {

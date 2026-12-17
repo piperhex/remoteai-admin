@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -53,6 +54,38 @@ func TestFolderListStatus(t *testing.T) {
 		*folders[0].Total != 208 || folders[1].ID != "Archive" || folders[1].Total != nil ||
 		folders[2].Total == nil || *folders[2].Total != 0 {
 		t.Fatal(folders, err)
+	}
+}
+
+func TestQuickDirectoryNeverSerializesIndividualStatusCommands(t *testing.T) {
+	const list = `LIST "" "*"`
+	const data = "* LIST () \"/\" Archive\r\n* LIST () \"/\" INBOX\r\n"
+	for _, tc := range []struct {
+		name, capabilities, accepted, response string
+		pending                                bool
+	}{
+		{"plain", "", list, data, true},
+		{"bulk", "LIST-STATUS", list + " RETURN (STATUS (MESSAGES))", data + "* STATUS INBOX (MESSAGES 3)\r\n", false},
+		{"fallback", "LIST-STATUS SPECIAL-USE", list, data, true},
+		{"empty", "", list, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var count atomic.Int32
+			conn := folderTestClient(t, tc.capabilities, func(cmd string) (string, bool) {
+				if strings.HasPrefix(cmd, "STATUS ") {
+					count.Add(1)
+				}
+				return tc.response, cmd == tc.accepted
+			})
+			folders, pending, err := availableFolders(conn)
+			if err != nil || pending != tc.pending || count.Load() != 0 {
+				t.Fatal(folders, pending, err, count.Load())
+			}
+			if tc.response != "" && (len(folders) != 2 || folders[0].ID != "INBOX" ||
+				(folders[0].Total == nil) != tc.pending) {
+				t.Fatal("unexpected directory or counts", folders)
+			}
+		})
 	}
 }
 
