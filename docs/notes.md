@@ -5,7 +5,7 @@ Kong route without stripping the path. Roll out the Go service and its device ga
 Older clients keep their existing APIs. On older servers, edits stay on the device pending a successful
 directory refresh. There is no fallback to a document upload endpoint.
 
-Both operations require an authenticated user. The response uses `Cache-Control: no-store`.
+All operations require an authenticated user. Responses use `Cache-Control: no-store`.
 
 - `GET /api/v1/notes` returns `entries`, including deletion markers. Each entry contains a UUID `id`,
   an explicit `title` of up to 128 characters, a monotonically increasing per-note `revision`,
@@ -15,6 +15,29 @@ Both operations require an authenticated user. The response uses `Cache-Control:
   prevents reuse of the ID. The result contains the current `entry` and a `conflict` boolean.
   An identical retry succeeds without advancing the revision. A conflicting edit is preserved on
   the client as a separate note. Unknown fields, including Markdown or attachments, are rejected.
+
+## Folder hierarchy
+
+Apply `sql/20261217-note-trees.sql` before rolling out the updated Go service. The existing protected
+Kong prefix includes `PUT /api/v1/notes/tree`. Update clients after the server. No conversion is needed
+for existing notes. Notes without a placement appear at the root.
+
+- `GET /api/v1/notes` also returns `tree` with an independent integer `revision` and two arrays.
+  Each item in `folders` has a UUID `id`, a `title` and a `parentId` (empty string for root).
+  Each item in `placements` has a note UUID `id` and a folder UUID `parentId`. A placement can precede
+  publication of an offline note. Clients display only available, nondeleted directory entries.
+- `PUT /api/v1/notes/tree` accepts the whole tree, including its base revision (initially zero).
+  It returns `tree` and `conflict`. Writes are conditional on the per-account revision and identical
+  retries do not increment it. Clients reapply independent edits to the current tree after a conflict.
+  Parent links must be acyclic and names unique within the same parent. The request limit is 8 MiB.
+- Legacy clients ignore the extra field and continue to publish edits and deletion markers via
+  `PUT /api/v1/notes/:id`. The tree alone cannot create, overwrite or delete a note. Confirmed folder
+  deletion also sends an ordinary guarded deletion for each contained note. An older server omits
+  `tree`, so clients keep folder edits locally until a server with tree support is available.
+
+Expansion preferences are device-local. No Markdown, salts, editor state or ZIP data enter the tree.
+
+## Device transfer
 
 The key is the lowercase SHA-256 of a fresh private random UUID string followed by the Markdown in UTF-8.
 The salt travels only with the replica. Titles are entered separately and never inferred from the body.

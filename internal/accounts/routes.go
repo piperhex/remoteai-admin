@@ -22,7 +22,9 @@ func Register(router *gin.Engine, deps *platform.Dependencies) error {
 	maps.GET("", endpoint(s.listMaps))
 	maps.PUT("/:id", endpoint(s.mindMap))
 	notes := documentDirectory{s, "note_directory", "client.notes.invalid"}
-	notes.register(router.Group("/api/v1/notes", deps.RequireAuth(), noStore))
+	noteRoutes := router.Group("/api/v1/notes", deps.RequireAuth(), noStore)
+	notes.register(noteRoutes)
+	noteRoutes.PUT("/tree", endpoint(s.updateNoteTree))
 	boards := documentDirectory{s, "board_directory", "client.boards.invalid"}
 	boards.register(router.Group("/api/v1/boards", deps.RequireAuth(), noStore))
 	s.registerOfficialUsage(router.Group("/official-usage", deps.RequireAuth()),

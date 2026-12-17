@@ -37,5 +37,5 @@ jobs:
           go test -race ./...
           docker exec admin-test-file-sharing createdb -U sharing mind_map_test
           HELP_SETTINGS_TEST_DSN=postgres://sharing:sharing-fixture@127.0.0.1:15482/mind_map_test?sslmode=disable \
-            go test -race ./internal/accounts -run 'Test(MindMap|MapChange)' -count=1
+            go test -race ./internal/accounts -run 'Test(MindMap|MapChange|NoteTree|NoteDirectory|BoardDirectory)' -count=1
           MAILBOX_TEST_POSTGRES="$FILE_SHARING_TEST_POSTGRES" go test -tags integration -race ./internal/mailbox

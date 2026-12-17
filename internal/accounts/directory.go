@@ -71,7 +71,11 @@ func (d documentDirectory) list(c *gin.Context) (interface{}, error) {
 	err := d.deps.DB.WithContext(c.Request.Context()).Table(d.table).
 		Where("owner_id = ?", platform.User(c).ID).
 		Order("modified DESC, id").Find(&entries).Error
-	return gin.H{"entries": entries}, err
+	if err != nil || d.table != "note_directory" {
+		return gin.H{"entries": entries}, err
+	}
+	tree, err := readNoteTree(d.deps.DB.WithContext(c.Request.Context()), platform.User(c).ID)
+	return gin.H{"entries": entries, "tree": tree}, err
 }
 
 func (d documentDirectory) update(c *gin.Context) (interface{}, error) {
