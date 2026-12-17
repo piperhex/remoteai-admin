@@ -2,7 +2,6 @@ package accounts
 
 import (
 	"math"
-	"time"
 
 	"gorm.io/gorm"
 )
@@ -33,14 +32,14 @@ func groupQuotaDeclines(phases []storedQuotaDecline) map[string][]storedQuotaDec
 
 func updateQuotaDeclines(tx *gorm.DB, options reportAccountOptions, phases []storedQuotaDecline,
 	changes usageChanges) error {
-	cutoff := time.Now().Unix() - usageRetentionSeconds
-	start := quotaReadStart(phases, changes.quotas, cutoff)
+	cutoff := options.quotaCutoff()
 	expired := false
 	for _, phase := range phases {
-		expired = expired || phase.Phase.StartTs < cutoff
+		expired = expired || phase.Phase.EndTs < cutoff || phase.Phase.StartTs < options.Now-usageRetentionSeconds
 	}
 	if len(changes.quotas) > 0 || expired {
-		return rebuildQuotaDeclines(tx, options, start)
+		start := quotaReadStart(phases, changes.quotas, cutoff)
+		return rebuildQuotaDeclines(tx, options, phases, start)
 	}
 	// Minute-only reports adjust absolute replacements, including late completions and other devices.
 	// Idempotent retries never revisit quota history or historical minute samples.
@@ -96,7 +95,34 @@ func quotaReadStart(phases []storedQuotaDecline, changes []quotaObservation, cut
 	return max(start, cutoff)
 }
 
-func rebuildQuotaDeclines(tx *gorm.DB, options reportAccountOptions, start int64) error {
+// An ongoing decline may straddle the raw history boundary. Reuse only its
+// summarized starting percentage, never old device observations. A rebound in
+// the retained points still starts a new phase, and a full week of silence
+// retires the old baseline.
+func quotaHistoryWithBaseline(points []quotaObservation, window quotaWindow,
+	phases []storedQuotaDecline, now int64) []quotaObservation {
+	if len(points) == 0 {
+		return nil
+	}
+	cutoff := now - quotaObservationRetentionSeconds
+	for _, current := range phases {
+		p := current.Phase
+		if current.QuotaWindow != window || p.StartRemaining == nil || p.StartTs >= cutoff ||
+			p.EndTs < cutoff || p.StartTs < now-usageRetentionSeconds {
+			continue
+		}
+		first := quotaObservation{Ts: p.StartTs}
+		if window == primaryQuota {
+			first.Primary = p.StartRemaining
+		} else {
+			first.Secondary = p.StartRemaining
+		}
+		return append([]quotaObservation{first}, points...)
+	}
+	return points
+}
+
+func rebuildQuotaDeclines(tx *gorm.DB, options reportAccountOptions, phases []storedQuotaDecline, start int64) error {
 	owner, account := options.Owner, options.Account.AccountID
 	var points []quotaObservation
 	if err := tx.Raw(`SELECT ts, primary_remaining AS "primary", secondary_remaining AS "secondary",
@@ -110,7 +136,7 @@ func rebuildQuotaDeclines(tx *gorm.DB, options reportAccountOptions, start int64
 		return err
 	}
 	for _, window := range []quotaWindow{primaryQuota, secondaryQuota} {
-		phase := latestQuotaDecline(points, window)
+		phase := latestQuotaDecline(quotaHistoryWithBaseline(points, window, phases, options.Now), window)
 		if phase == nil {
 			continue
 		}

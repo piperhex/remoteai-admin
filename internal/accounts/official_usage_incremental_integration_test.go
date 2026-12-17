@@ -158,6 +158,8 @@ func TestUsageBatchingAndSummaryQueryCount(t *testing.T) {
 	if err := s.storeUsageReport(t.Context(), owner, "desktop", report); err != nil {
 		t.Fatal(err)
 	}
+	// The bounded retention DELETE orders row IDs too. Only a history SELECT
+	// or a decline write would indicate that this retry recalculated the phase.
 	if countUsageQueries(trace.queries, "ORDER BY ts") != 0 ||
 		countUsageQueries(trace.queries, "INSERT INTO official_quota_v2_declines") != 0 {
 		t.Fatal("unchanged retry rebuilt quota history")
@@ -181,7 +183,8 @@ func TestUsageBatchingAndSummaryQueryCount(t *testing.T) {
 func countUsageQueries(queries []string, prefix string) int {
 	count := 0
 	for _, query := range queries {
-		if strings.HasPrefix(query, prefix) || prefix == "ORDER BY ts" && strings.Contains(query, prefix) {
+		if strings.HasPrefix(query, prefix) ||
+			prefix == "ORDER BY ts" && strings.HasPrefix(query, "SELECT") && strings.Contains(query, prefix) {
 			count++
 		}
 	}

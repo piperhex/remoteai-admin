@@ -51,6 +51,42 @@ func TestQuotaDeclineStageBoundaries(t *testing.T) {
 	}
 }
 
+func TestQuotaHistoryUsesOnlyAnOngoingBaseline(t *testing.T) {
+	const now = int64(400 * 86400)
+	const cutoff = now - 7*86400
+	if (reportAccountOptions{Now: now}).quotaCutoff() != cutoff || usageRetentionSeconds != 53*7*86400 {
+		t.Fatal("quota observations and minute totals must use independent retention periods")
+	}
+	points := []quotaObservation{usagePoint(cutoff, 70), usagePoint(now, 60)}
+	for _, test := range []struct {
+		name       string
+		start, end int64
+		window     quotaWindow
+		wantStart  int64
+	}{
+		{"overlap", cutoff - 1, cutoff, primaryQuota, cutoff - 1},
+		{"silent over a week", cutoff - 10, cutoff - 1, primaryQuota, cutoff},
+		{"other window", cutoff - 1, cutoff, secondaryQuota, cutoff},
+		{"costs expired", now - 53*7*86400 - 1, cutoff, primaryQuota, cutoff},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			phases := []storedQuotaDecline{{QuotaWindow: test.window, Phase: quotaDecline{
+				StartTs: test.start, EndTs: test.end, StartRemaining: usagePtr(90.0),
+			}}}
+			if len(quotaHistoryWithBaseline(nil, primaryQuota, phases, now)) != 0 {
+				t.Fatal("a stored baseline alone cannot replace a current observation")
+			}
+			if start := quotaReadStart(phases, []quotaObservation{usagePoint(cutoff, 70)}, cutoff); start != cutoff {
+				t.Fatalf("late correction read beyond the retention window: %d", start)
+			}
+			history := quotaHistoryWithBaseline(points, primaryQuota, phases, now)
+			if phase := latestQuotaDecline(history, primaryQuota); phase == nil || phase.StartTs != test.wantStart {
+				t.Fatalf("wrong start: %+v", phase)
+			}
+		})
+	}
+}
+
 func TestFlatObservationKeepsBaselineAndAccumulatesCost(t *testing.T) {
 	phase := latestQuotaDecline([]quotaObservation{
 		usagePoint(120, 80), usagePoint(180, 60), usagePoint(240, 60),

@@ -11,6 +11,7 @@ import (
 
 const usageMinuteSeconds = 60
 const usageRetentionSeconds = 53 * 7 * 24 * 60 * 60
+const quotaObservationRetentionSeconds = 7 * 24 * 60 * 60
 const officialUsageVersion = 2
 
 // A minute is a compact batch of [second offset, token total, USD cost].

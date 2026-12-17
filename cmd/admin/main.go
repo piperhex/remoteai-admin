@@ -63,6 +63,8 @@ func run() error {
 	defer stopModels()
 	stopHistory := browserdata.StartHistoryCleanup(deps.DB)
 	defer stopHistory()
+	stopQuotaHistory := accounts.StartQuotaHistoryCleanup(deps.DB)
+	defer stopQuotaHistory()
 	stopMail := mailbox.StartNotifications(deps)
 	defer stopMail()
 	stopQuota := turnquota.Start(deps)

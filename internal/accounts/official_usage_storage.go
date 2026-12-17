@@ -19,14 +19,17 @@ func (s *service) storeUsageReport(ctx context.Context, owner, device string, re
 		if err := lockUsageOwner(tx, owner); err != nil {
 			return err
 		}
+		now := time.Now().Unix()
 		if err := tx.Exec("INSERT INTO official_usage_v2_devices(owner_id,device_id,device_name,reported_at) "+
 			"VALUES(?,?,?,?) ON CONFLICT(owner_id,device_id) DO UPDATE "+
 			"SET device_name=excluded.device_name, reported_at=excluded.reported_at",
-			owner, device, report.DeviceName, time.Now().Unix()).Error; err != nil {
+			owner, device, report.DeviceName, now).Error; err != nil {
 			return err
 		}
 		for _, account := range report.Accounts {
-			if err := storeAccountUsage(tx, reportAccountOptions{owner, device, account}); err != nil {
+			options := reportAccountOptions{Owner: owner, Device: device, Account: account,
+				Now: now, DeleteLimit: quotaDeleteBatch / len(report.Accounts)}
+			if err := storeAccountUsage(tx, options); err != nil {
 				return err
 			}
 		}
@@ -35,20 +38,27 @@ func (s *service) storeUsageReport(ctx context.Context, owner, device string, re
 }
 
 // Historical decline summaries retain evidence after detailed records leave the reporting range.
-func pruneUsageRecords(tx *gorm.DB, owner, account string) error {
-	cutoff := (time.Now().Unix() - usageRetentionSeconds) / usageMinuteSeconds * usageMinuteSeconds
+func pruneUsageRecords(tx *gorm.DB, options reportAccountOptions) error {
+	cutoff := (options.Now - usageRetentionSeconds) / usageMinuteSeconds * usageMinuteSeconds
 	if err := tx.Exec("DELETE FROM official_usage_v2_minutes WHERE owner_id=? AND account_id=? AND minute_ts<?",
-		owner, account, cutoff).Error; err != nil {
+		options.Owner, options.Account.AccountID, cutoff).Error; err != nil {
 		return err
 	}
-	return tx.Exec("DELETE FROM official_quota_v2_observations WHERE owner_id=? AND account_id=? AND ts<?",
-		owner, account, cutoff).Error
+	// Keep the initial backlog off the report path. The background sweep drains the rest.
+	_, err := deleteExpiredQuotaBatch(tx, options.Owner, options.Account.AccountID, options.quotaCutoff(), options.DeleteLimit)
+	return err
 }
 
 type reportAccountOptions struct {
-	Owner   string
-	Device  string
-	Account accountUsageReport
+	Owner       string
+	Device      string
+	Account     accountUsageReport
+	Now         int64
+	DeleteLimit int
+}
+
+func (o reportAccountOptions) quotaCutoff() int64 {
+	return o.Now - quotaObservationRetentionSeconds
 }
 
 func storeAccountUsage(tx *gorm.DB, options reportAccountOptions) error {
@@ -70,7 +80,7 @@ func storeAccountUsage(tx *gorm.DB, options reportAccountOptions) error {
 	if err := writeUsageChanges(tx, options, changes); err != nil {
 		return err
 	}
-	if err := pruneUsageRecords(tx, owner, account); err != nil {
+	if err := pruneUsageRecords(tx, options); err != nil {
 		return err
 	}
 	return updateQuotaDeclines(tx, options, phases, changes)

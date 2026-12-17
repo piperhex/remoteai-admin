@@ -69,8 +69,15 @@ func readQuotaChanges(tx *gorm.DB, options reportAccountOptions) ([]quotaObserva
 	// Sequential writes used the last observation when a batch repeated a timestamp.
 	incoming := make(map[int64]quotaObservation)
 	for _, point := range options.Account.Quotas {
+		// Older clients can backfill 53 weeks of costs in the same report.
+		if point.Ts < options.quotaCutoff() {
+			continue
+		}
 		timestamps = append(timestamps, point.Ts)
 		incoming[point.Ts] = point
+	}
+	if len(timestamps) == 0 {
+		return nil, nil
 	}
 	var rows []quotaObservation
 	err := tx.Raw(`SELECT ts,primary_remaining AS "primary",secondary_remaining AS "secondary",
