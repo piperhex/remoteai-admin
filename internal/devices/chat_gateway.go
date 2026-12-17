@@ -167,6 +167,9 @@ func (g *ChatGateway) receive(client *peer, state *chatConnection, message platf
 		if state.identity.role == "lounge" && message["type"] == "board-connect" {
 			return g.connectReplica(client, *state.identity, message, boardID)
 		}
+		if state.identity.role == "lounge" && message["type"] == "workbook-connect" {
+			return g.connectReplica(client, *state.identity, message, workbookID)
+		}
 		if state.identity.role == "lounge" && message["type"] == "attachment-connect" {
 			return g.connectAttachment(client, *state.identity, message)
 		}

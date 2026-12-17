@@ -14,6 +14,15 @@ import (
 
 const notesPath = "/api/v1/notes"
 const boardsPath = "/api/v1/boards"
+const workbooksPath = "/api/v1/workbooks"
+
+func TestWorkbookAuthenticationAndStrictDirectoryContract(t *testing.T) {
+	checkStrictDirectory(t, workbooksPath)
+}
+
+func TestWorkbookDirectoryIsolationRevisionsAndTombstones(t *testing.T) {
+	checkRevisions(t, workbooksPath, "workbook_directory")
+}
 
 func TestBoardAuthenticationAndStrictDirectoryContract(t *testing.T) {
 	checkStrictDirectory(t, boardsPath)
@@ -43,6 +52,7 @@ func checkStrictDirectory(t *testing.T, base string) {
 	version := strings.Repeat("a", 64)
 	good := fmt.Sprintf(`{"revision":0,"title":"Work","versionKey":"%s"`, version)
 	for _, body := range []string{good + `,"body":"private"}`, good + `,"content":"private"}`,
+		good + `,"bytes":"private"}`, good + `,"sheet":1}`, good + `,"workbook":"private"}`,
 		good + `,"elements":[{"text":"private"}]}`, good + `,"files":{"id":"private"}}`,
 		good + `,"salt":"private"}`, good + `,"appState":{}}`, good + `,"scene":"private"}`, good + `,"document":{}}`, good + `,"owner":"bob"}`, good + `,"deleted":true}`, good + "}{}",
 		`{"deleted":true}`, `{"revision":-1,"deleted":true}`, `{"revision":1,"versionKey":"invalid","title":"s"}`,
@@ -104,14 +114,18 @@ func checkRevisions(t *testing.T, base, table string) {
 	}
 	call(`{"body":"private"}`, 400)
 	first := call(change(0, "a"), 200)
-	if base == boardsPath {
-		// A legacy client on the same account must never see or change boards through /notes.
-		base = notesPath
-		if len(call("", 200).Entries) != 0 || call(change(0, "d"), 200).Entry.Revision != 1 {
-			t.Fatal("boards leaked into notes")
+	// Older clients may use the same UUID on the other directory paths.
+	original := base
+	for _, legacy := range []string{notesPath, boardsPath} {
+		if legacy == original {
+			continue
 		}
-		base = boardsPath
+		base = legacy
+		if len(call("", 200).Entries) != 0 || call(change(0, "d"), 200).Entry.Revision != 1 {
+			t.Fatal("cross-directory mutation", original, legacy)
+		}
 	}
+	base = original
 	if first.Entry.ID != id || first.Entry.Revision != 1 || first.Entry.Modified == 0 || first.Conflict {
 		t.Fatal(first)
 	}

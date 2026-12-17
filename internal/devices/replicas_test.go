@@ -15,6 +15,10 @@ func TestBoardTransferUsesOnlyAuthenticatedAccountAndVersion(t *testing.T) {
 	checkReplicaTransfer(t, "board", "note")
 }
 
+func TestWorkbookTransferUsesOnlyAuthenticatedAccountAndVersion(t *testing.T) {
+	checkReplicaTransfer(t, "workbook", "board")
+}
+
 func checkReplicaTransfer(t *testing.T, kind, foreign string) {
 	t.Helper()
 	sessions := newChatSessions(nil)
@@ -60,8 +64,8 @@ func checkReplicaTransfer(t *testing.T, kind, foreign string) {
 	}
 }
 
-func TestBoardAndNoteReplicasAreNotLoungeAttachments(t *testing.T) {
-	for _, kind := range []string{"board", "note"} {
+func TestDocumentReplicasAreNotLoungeAttachments(t *testing.T) {
+	for _, kind := range []string{"board", "note", "workbook"} {
 		id := kind + "-7ad9e15e-f554-4120-9a72-dc8d33ba86c2-" + strings.Repeat("f", 64)
 		deps := &platform.Dependencies{LoungeAttachment: func(string, string) (string, string, string, error) {
 			return "bob", "runtime-device", id, nil

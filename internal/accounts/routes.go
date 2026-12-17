@@ -27,6 +27,8 @@ func Register(router *gin.Engine, deps *platform.Dependencies) error {
 	noteRoutes.PUT("/tree", endpoint(s.updateNoteTree))
 	boards := documentDirectory{s, "board_directory", "client.boards.invalid"}
 	boards.register(router.Group("/api/v1/boards", deps.RequireAuth(), noStore))
+	workbooks := documentDirectory{s, "workbook_directory", "client.workbooks.invalid"}
+	workbooks.register(router.Group("/api/v1/workbooks", deps.RequireAuth(), noStore))
 	s.registerOfficialUsage(router.Group("/official-usage", deps.RequireAuth()),
 		deps.RequirePermissions("self.accounts.read"))
 	s.registerAdmin(router.Group("/admin/api", deps.RequireAuth()))
