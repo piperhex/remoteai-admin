@@ -38,6 +38,7 @@ services:
           - /native-update-packages
           - /update-sharing/settings
           - /telemetry
+          - /api/v1/discovery/guest-clicks
           - /device-switch
           - /device-chat
           # A scoped ticket is sent inside the first WebSocket frame, never in the URL.
@@ -58,6 +59,8 @@ services:
           - /api/v1/notes
           - /api/v1/boards
           - /api/v1/workbooks
+          - /api/v1/discovery/clicks
+          - /api/v1/admin/dashboard/discovery-clicks
           - /api/mailbox
           - /browser-profiles
           - /lounge/ticket

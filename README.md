@@ -49,6 +49,7 @@ is not a production migration. Existing server deployment directories should rem
   pointing to a parent checkout that owns `crates/chat-connectivity/Dockerfile`.
 - `kong/existing-kong.example.yml`: production route and authentication baseline.
 - `sql/`: explicit upgrades for existing installations; empty databases bootstrap from embedded migrations.
+- [Discover card clicks](docs/discovery-clicks.md) documents the dashboard counters, API and upgrade order.
 
 ## Verification
 

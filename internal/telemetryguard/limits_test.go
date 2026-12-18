@@ -56,6 +56,52 @@ func TestLimitsRejectInvalidConfiguration(t *testing.T) {
 	}
 }
 
+func TestDiscoveryCreditsAreIndependentOfDeviceActivity(t *testing.T) {
+	guard := testGuard(t)
+	guard.limits["DISCOVERY_CLICKS_PER_MINUTE"] = limit{"DISCOVERY_CLICKS_PER_MINUTE", 1, time.Minute}
+	ctx := context.Background()
+	if err := guard.CheckDiscoveryClick(ctx, "installation:one"); err != nil {
+		t.Fatal(err)
+	}
+	var limited *throttled
+	if err := guard.CheckDiscoveryClick(ctx, "installation:one"); !errors.As(err, &limited) {
+		t.Fatalf("expected throttling, got %v", err)
+	}
+	if err := guard.CheckDiscoveryClick(ctx, "account:one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := guard.CheckDevice(ctx, "installation:one"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGuestDiscoveryIngressIsSeparateFromInstallations(t *testing.T) {
+	guard := testGuard(t)
+	guard.limits["SOURCE_REQUESTS_PER_MINUTE"] = limit{"SOURCE_REQUESTS_PER_MINUTE", 2, time.Minute}
+	router := gin.New()
+	router.Use(guard.Ingress())
+	for _, path := range []string{GuestDiscoveryClicks, DiscoveryClicks, "/telemetry/installations"} {
+		router.POST(path, func(c *gin.Context) { c.Status(204) })
+	}
+	for _, test := range []struct {
+		path, body string
+		status     int
+	}{
+		{GuestDiscoveryClicks, strings.Repeat("x", maxBodyBytes+1), 413},
+		{GuestDiscoveryClicks, "{}", 204},
+		{GuestDiscoveryClicks, "{}", 429},
+		{DiscoveryClicks, "{}", 204},
+		{"/telemetry/installations", "{}", 204},
+	} {
+		request := httptest.NewRequest("POST", test.path, strings.NewReader(test.body))
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != test.status {
+			t.Fatalf("%s got %d, want %d", test.path, response.Code, test.status)
+		}
+	}
+}
+
 func TestDeviceBudgetIsAtomicAcrossGuards(t *testing.T) {
 	guard := testGuard(t)
 	other, err := New(&platform.Dependencies{Redis: guard.client})

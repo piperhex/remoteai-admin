@@ -155,6 +155,9 @@ var workbookDirectorySchema string
 //go:embed 050_library_trees.sql
 var libraryTreesSchema string
 
+//go:embed 051_discovery_clicks.sql
+var discoveryClicksSchema string
+
 // InitializeEmpty never changes existing tables, constraints, indexes, or customer data.
 // Existing deployments continue to apply the versioned sql migrations.
 func InitializeEmpty(db *gorm.DB) error {
@@ -315,6 +318,9 @@ func InitializeEmpty(db *gorm.DB) error {
 		if err := tx.Exec(workbookDirectorySchema).Error; err != nil {
 			return err
 		}
-		return tx.Exec(libraryTreesSchema).Error
+		if err := tx.Exec(libraryTreesSchema).Error; err != nil {
+			return err
+		}
+		return tx.Exec(discoveryClicksSchema).Error
 	})
 }

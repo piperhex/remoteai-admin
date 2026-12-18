@@ -10,6 +10,7 @@ import (
 var platformNames = []string{"windows", "macos", "linux", "android", "ios"}
 
 func (s *service) analyticsRoutes(r *gin.Engine) {
+	s.discoveryRoutes(r)
 	r.POST("/telemetry/installations", s.recordInstallation)
 	permission := s.deps.RequirePermissions("admin.telemetry.read")
 	r.GET("/admin/api/telemetry/overview", permission, s.telemetryOverview)

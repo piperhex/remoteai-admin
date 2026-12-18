@@ -31,6 +31,7 @@ const migrations = [
   '20261101-lounge-avatar-resolution.sql',
   '20261102_provider_market_review.sql',
   '20261126-remote-device-ip-address.sql',
+  '20261218-discovery-clicks.sql',
 ];
 
 // The frozen Nest schema lacks Go additions; upgrade only the fixed localhost fixture database.

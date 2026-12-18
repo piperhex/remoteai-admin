@@ -11,16 +11,37 @@ import (
 
 const maxBodyBytes = 4096
 
+const (
+	DiscoveryClicks      = "/api/v1/discovery/clicks"
+	GuestDiscoveryClicks = "/api/v1/discovery/guest-clicks"
+)
+
 // Ingress runs before body decoding and contract validation to bound invalid traffic too.
 func (g *Guard) Ingress() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if c.Request.Method != http.MethodPost || c.FullPath() != "/telemetry/installations" {
+		path := c.FullPath()
+		if c.Request.Method != http.MethodPost {
 			c.Next()
 			return
 		}
+		if path == DiscoveryClicks {
+			if boundedBody(c) {
+				c.Next()
+			}
+			return
+		}
+		if path != "/telemetry/installations" && path != GuestDiscoveryClicks {
+			c.Next()
+			return
+		}
+		// Anonymous clicks must not use up the budgets for installation and daily activity.
+		scope := ""
+		if path == GuestDiscoveryClicks {
+			scope = "discovery:"
+		}
 		err := g.check(c.Request.Context(), []budget{
-			{"GLOBAL_REQUESTS_PER_MINUTE", "all"},
-			{"SOURCE_REQUESTS_PER_MINUTE", Source(c)},
+			{"GLOBAL_REQUESTS_PER_MINUTE", scope + "all"},
+			{"SOURCE_REQUESTS_PER_MINUTE", scope + Source(c)},
 		})
 		if err != nil {
 			Respond(c, err)

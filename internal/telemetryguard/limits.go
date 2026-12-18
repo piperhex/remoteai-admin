@@ -38,6 +38,7 @@ func New(deps *platform.Dependencies) (*Guard, error) {
 		{"GLOBAL_REQUESTS_PER_MINUTE", 2000, time.Minute},
 		{"SOURCE_REQUESTS_PER_MINUTE", 120, time.Minute},
 		{"DEVICE_REQUESTS_PER_MINUTE", 12, time.Minute},
+		{"DISCOVERY_CLICKS_PER_MINUTE", 120, time.Minute},
 		{"SOURCE_INSTALLATIONS_PER_HOUR", 30, time.Hour},
 		{"SOURCE_INSTALLATIONS_PER_DAY", 100, day},
 		{"GLOBAL_INSTALLATIONS_PER_DAY", 1000, day},
@@ -60,6 +61,11 @@ type budget struct{ name, identity string }
 // CheckDevice limits traffic even when a caller rotates its source address.
 func (g *Guard) CheckDevice(ctx context.Context, id string) error {
 	return g.check(ctx, []budget{{"DEVICE_REQUESTS_PER_MINUTE", id}})
+}
+
+// CheckDiscoveryClick uses a separate budget because opening several cards is ordinary activity.
+func (g *Guard) CheckDiscoveryClick(ctx context.Context, visitor string) error {
+	return g.check(ctx, []budget{{"DISCOVERY_CLICKS_PER_MINUTE", visitor}})
 }
 
 // CheckInstallation is called only when a previously unseen device registers.
