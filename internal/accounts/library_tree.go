@@ -16,35 +16,45 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const maxNoteTreeRequest = 8 << 20
+const (
+	maxTreeRequest = 8 << 20
+	mapTreeTable   = "mind_map_trees"
+)
 
-type noteFolder struct {
+// treeStore is bound to one library at route registration. No table name comes from a client.
+type treeStore struct {
+	*service
+	table   string
+	invalid string
+}
+
+type libraryFolder struct {
 	ID       string `json:"id"`
 	ParentID string `json:"parentId"`
 	Title    string `json:"title"`
 }
 
-type notePlacement struct {
+type filePlacement struct {
 	ID       string `json:"id"`
 	ParentID string `json:"parentId"`
 }
 
-// NoteTreeContent contains only hierarchy metadata. Root notes need no placement record.
-type NoteTreeContent struct {
-	Folders    []noteFolder    `gorm:"serializer:json;type:jsonb" json:"folders"`
-	Placements []notePlacement `gorm:"serializer:json;type:jsonb" json:"placements"`
+// LibraryTreeContent contains only hierarchy metadata. Root files need no placement record.
+type LibraryTreeContent struct {
+	Folders    []libraryFolder `gorm:"serializer:json;type:jsonb" json:"folders"`
+	Placements []filePlacement `gorm:"serializer:json;type:jsonb" json:"placements"`
 }
 
-// A folder move should never advance a note revision or invalidate its body on another device.
-type noteTree struct {
-	OwnerID         string `gorm:"primaryKey" json:"-"`
-	Revision        int64  `json:"revision"`
-	NoteTreeContent `gorm:"embedded"`
+// A folder move should never advance a file revision or invalidate its body on another device.
+type libraryTree struct {
+	OwnerID            string `gorm:"primaryKey" json:"-"`
+	Revision           int64  `json:"revision"`
+	LibraryTreeContent `gorm:"embedded"`
 }
 
-type noteTreeChange struct {
+type libraryTreeChange struct {
 	Revision *int64 `json:"revision"`
-	NoteTreeContent
+	LibraryTreeContent
 }
 
 func treeID(id string) bool {
@@ -77,7 +87,7 @@ func validParents(parents map[string]string) bool {
 	return true
 }
 
-func (change noteTreeChange) valid() bool {
+func (change libraryTreeChange) valid(allowOriginalMap bool) bool {
 	if change.Revision == nil || *change.Revision < 0 || change.Folders == nil || change.Placements == nil {
 		return false
 	}
@@ -96,7 +106,7 @@ func (change noteTreeChange) valid() bool {
 	for _, item := range change.Placements {
 		_, folder := parents[item.ID]
 		_, known := parents[item.ParentID]
-		if !treeID(item.ID) || folder || !known || seen[item.ID] {
+		if (!treeID(item.ID) && !(allowOriginalMap && item.ID == legacyMapID)) || folder || !known || seen[item.ID] {
 			return false
 		}
 		seen[item.ID] = true
@@ -104,37 +114,37 @@ func (change noteTreeChange) valid() bool {
 	return validParents(parents)
 }
 
-func readNoteTree(db *gorm.DB, owner string) (noteTree, error) {
-	tree := noteTree{OwnerID: owner, NoteTreeContent: NoteTreeContent{[]noteFolder{}, []notePlacement{}}}
-	err := db.Table("note_trees").Where("owner_id = ?", owner).Limit(1).Find(&tree).Error
+func (s treeStore) read(db *gorm.DB, owner string) (libraryTree, error) {
+	tree := libraryTree{OwnerID: owner, LibraryTreeContent: LibraryTreeContent{[]libraryFolder{}, []filePlacement{}}}
+	err := db.Table(s.table).Where("owner_id = ?", owner).Limit(1).Find(&tree).Error
 	return tree, err
 }
 
-func (s *service) updateNoteTree(c *gin.Context) (interface{}, error) {
-	var input noteTreeChange
-	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, maxNoteTreeRequest))
+func (s treeStore) update(c *gin.Context) (interface{}, error) {
+	var input libraryTreeChange
+	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, maxTreeRequest))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&input) != nil || decoder.Decode(new(interface{})) != io.EOF || !input.valid() {
-		return nil, platform.NewError(http.StatusBadRequest, "client.notes.invalid")
+	if decoder.Decode(&input) != nil || decoder.Decode(new(interface{})) != io.EOF || !input.valid(s.table == mapTreeTable) {
+		return nil, platform.NewError(http.StatusBadRequest, s.invalid)
 	}
 	owner := platform.User(c).ID
-	var tree noteTree
+	var tree libraryTree
 	var conflict bool
 	err := s.deps.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		if *input.Revision == 0 {
-			tree = noteTree{owner, 1, input.NoteTreeContent}
-			result := tx.Table("note_trees").Clauses(clause.OnConflict{DoNothing: true}).Create(&tree)
+			tree = libraryTree{owner, 1, input.LibraryTreeContent}
+			result := tx.Table(s.table).Clauses(clause.OnConflict{DoNothing: true}).Create(&tree)
 			if result.Error != nil || result.RowsAffected == 1 {
 				return result.Error
 			}
 		}
-		current, err := readNoteTree(tx.Clauses(clause.Locking{Strength: "UPDATE"}), owner)
+		current, err := s.read(tx.Clauses(clause.Locking{Strength: "UPDATE"}), owner)
 		if err != nil {
 			return err
 		}
 		tree = current
 		// A retry after a lost response must not increment the revision again.
-		if reflect.DeepEqual(tree.NoteTreeContent, input.NoteTreeContent) {
+		if reflect.DeepEqual(tree.LibraryTreeContent, input.LibraryTreeContent) {
 			return nil
 		}
 		if tree.Revision != *input.Revision {
@@ -142,8 +152,8 @@ func (s *service) updateNoteTree(c *gin.Context) (interface{}, error) {
 			return nil
 		}
 		tree.Revision++
-		tree.NoteTreeContent = input.NoteTreeContent
-		return tx.Table("note_trees").Save(&tree).Error
+		tree.LibraryTreeContent = input.LibraryTreeContent
+		return tx.Table(s.table).Save(&tree).Error
 	})
 	return gin.H{"tree": tree, "conflict": conflict}, err
 }

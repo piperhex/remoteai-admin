@@ -36,13 +36,13 @@ type directoryEntry struct {
 
 // Both the table and error code come from route registration, never from request data.
 type documentDirectory struct {
-	*service
-	table   string
-	invalid string
+	treeStore
+	directory string
 }
 
 func (d documentDirectory) register(group *gin.RouterGroup) {
 	group.GET("", endpoint(d.list))
+	group.PUT("/tree", endpoint(d.treeStore.update))
 	group.PUT("/:id", endpoint(d.update))
 }
 
@@ -68,13 +68,13 @@ func (change directoryChange) valid(id string) bool {
 
 func (d documentDirectory) list(c *gin.Context) (interface{}, error) {
 	entries := []directoryEntry{}
-	err := d.deps.DB.WithContext(c.Request.Context()).Table(d.table).
+	err := d.deps.DB.WithContext(c.Request.Context()).Table(d.directory).
 		Where("owner_id = ?", platform.User(c).ID).
 		Order("modified DESC, id").Find(&entries).Error
-	if err != nil || d.table != "note_directory" {
-		return gin.H{"entries": entries}, err
+	if err != nil {
+		return nil, err
 	}
-	tree, err := readNoteTree(d.deps.DB.WithContext(c.Request.Context()), platform.User(c).ID)
+	tree, err := d.treeStore.read(d.deps.DB.WithContext(c.Request.Context()), platform.User(c).ID)
 	return gin.H{"entries": entries, "tree": tree}, err
 }
 
@@ -91,12 +91,12 @@ func (d documentDirectory) update(c *gin.Context) (interface{}, error) {
 	err := d.deps.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		if *input.Revision == 0 {
 			row.apply(input)
-			insert := tx.Table(d.table).Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+			insert := tx.Table(d.directory).Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
 			if insert.Error != nil || insert.RowsAffected == 1 {
 				return insert.Error
 			}
 		}
-		if err := tx.Table(d.table).Clauses(clause.Locking{Strength: "UPDATE"}).First(&row).Error; err != nil {
+		if err := tx.Table(d.directory).Clauses(clause.Locking{Strength: "UPDATE"}).First(&row).Error; err != nil {
 			return err
 		}
 		// A lost acknowledgement can be retried without an extra revision.
@@ -108,7 +108,7 @@ func (d documentDirectory) update(c *gin.Context) (interface{}, error) {
 			return nil
 		}
 		row.apply(input)
-		return tx.Table(d.table).Save(&row).Error
+		return tx.Table(d.directory).Save(&row).Error
 	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, platform.NewError(http.StatusNotFound, d.invalid)

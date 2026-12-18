@@ -71,8 +71,12 @@ func (s *service) listMaps(c *gin.Context) (interface{}, error) {
 		WHERE owner_id = ? AND document IS NOT NULL
 		UNION ALL SELECT file_id::text, name, modified, revision FROM mind_map_files
 		WHERE owner_id = ? AND document IS NOT NULL ORDER BY modified DESC, id`
-	err := s.deps.DB.WithContext(c.Request.Context()).Raw(query, owner, owner).Scan(&files).Error
-	return gin.H{"files": files}, err
+	db := s.deps.DB.WithContext(c.Request.Context())
+	if err := db.Raw(query, owner, owner).Scan(&files).Error; err != nil {
+		return nil, err
+	}
+	tree, err := (treeStore{table: mapTreeTable}).read(db, owner)
+	return gin.H{"files": files, "tree": tree}, err
 }
 
 func mapRecord(owner, id string) (any, *MapContent) {

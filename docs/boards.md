@@ -28,3 +28,5 @@ A replica sends a four-byte big-endian payload length, a private 36-byte UUID sa
 Excalidraw scene including its images. The lower-case SHA-256 digest of the salt and scene is the
 version key. The receiver verifies size, digest and scene format before saving the copy on the device.
 If no device can supply the version, the user can retry after a device with the matching copy reconnects.
+
+See [folder trees in Discover](library-trees.md) for the optional hierarchy, migration and compatibility.

@@ -29,3 +29,5 @@ A four-byte unsigned big-endian payload length precedes it. The version key is t
 SHA-256 hex digest of the payload without the length prefix. Receivers verify the length,
 digest and workbook signature before caching. Opening an uncached version requires an online
 device that holds it. Directory synchronization alone provides no backup of the file.
+
+See [folder trees in Discover](library-trees.md) for the optional hierarchy, migration and compatibility.

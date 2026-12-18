@@ -104,6 +104,7 @@ func TestKongRouteAuthenticationBoundaries(t *testing.T) {
 		"/api/v1/mind-maps", "/api/v1/mind-maps/main", "/api/v1/mind-maps/0b052752-d4e1-446d-a67b-09a382acb4ac",
 		"/api/v1/boards", "/api/v1/boards/0b052752-d4e1-446d-a67b-09a382acb4ac",
 		"/api/v1/workbooks", "/api/v1/workbooks/0b052752-d4e1-446d-a67b-09a382acb4ac",
+		"/api/v1/mind-maps/tree", "/api/v1/boards/tree", "/api/v1/workbooks/tree",
 		"/api/v1/notes", "/api/v1/notes/tree", "/api/v1/notes/0b052752-d4e1-446d-a67b-09a382acb4ac",
 		"/api/mailbox/providers", "/api/mailbox/unread", "/api/mailbox/settings", "/api/mailbox/notifications",
 		"/api/mailbox/recipients/search", "/api/mailbox/accounts", "/api/mailbox/accounts/example/folders",

@@ -28,13 +28,13 @@ func TestNoteTreeAuthenticationAndValidation(t *testing.T) {
 	good := fmt.Sprintf(`{"revision":0,"folders":[{"id":"%s","title":"Trip","parentId":""},`+
 		`{"id":"%s","title":"Photos","parentId":"%s"}],"placements":[{"id":"%s","parentId":"%s"}]}`,
 		folder, child, folder, note, child)
-	var decoded noteTreeChange
-	if err := json.Unmarshal([]byte(good), &decoded); err != nil || !decoded.valid() {
+	var decoded libraryTreeChange
+	if err := json.Unmarshal([]byte(good), &decoded); err != nil || !decoded.valid(false) {
 		t.Fatal("valid tree rejected", err)
 	}
 	for _, data := range []string{
 		good + "{}",
-		strings.Repeat(" ", maxNoteTreeRequest) + good,
+		strings.Repeat(" ", maxTreeRequest) + good,
 		strings.Replace(good, `"revision":0,`, "", 1),
 		strings.Replace(good, `"revision":0`, `"revision":-1`, 1),
 		strings.Replace(good, `"title"`, `"markdown":"private","title"`, 1),
@@ -52,14 +52,14 @@ func TestNoteTreeAuthenticationAndValidation(t *testing.T) {
 		`{"revision":0,"folders":[],"placements":null}`,
 	} {
 		ctx := mapRequest(newID(), "tree", data)
-		if _, err := (&service{}).updateNoteTree(ctx); err == nil || strings.Contains(err.Error(), "private") {
+		if _, err := (treeStore{invalid: "client.notes.invalid"}).update(ctx); err == nil || strings.Contains(err.Error(), "private") {
 			t.Fatal("invalid tree accepted or error leaked the payload")
 		}
 	}
 }
 
 type noteTreeReply struct {
-	Tree     noteTree
+	Tree     libraryTree
 	Entries  []directoryEntry
 	Conflict bool
 }
@@ -126,7 +126,7 @@ func TestNoteTreeRevisionsIsolationAndLegacyClients(t *testing.T) {
 	if result.Conflict || result.Tree.Revision != 2 || len(call(notesPath, "").Tree.Folders) != 0 {
 		t.Fatal(result)
 	}
-	if call(boardsPath, "").Tree.Folders != nil {
+	if tree := call(boardsPath, "").Tree; tree.Revision != 0 || len(tree.Folders) != 0 {
 		t.Fatal("boards advertised a note tree")
 	}
 }

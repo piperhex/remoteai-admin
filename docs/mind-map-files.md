@@ -22,3 +22,5 @@ No historical documents need to be copied. On an older service a new client can 
 original workbook and holds additional files locally until the multi-file API becomes available.
 Run the account tests with `HELP_SETTINGS_TEST_DSN` pointing at an isolated PostgreSQL database
 to exercise both wire contracts and the fresh-install migrations.
+
+See [folder trees in Discover](library-trees.md) for the optional hierarchy, migration and compatibility.
