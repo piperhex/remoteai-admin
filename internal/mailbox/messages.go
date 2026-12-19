@@ -15,11 +15,13 @@ import (
 const pageSize uint32 = 30
 
 type summary struct {
-	ID      string `json:"id"`
-	Subject string `json:"subject"`
-	From    string `json:"from"`
-	Date    string `json:"date"`
-	Unread  bool   `json:"unread"`
+	ID      string      `json:"id"`
+	Subject string      `json:"subject"`
+	From    string      `json:"from"`
+	To      []recipient `json:"to"`
+	Cc      []recipient `json:"cc,omitempty"`
+	Date    string      `json:"date"`
+	Unread  bool        `json:"unread"`
 }
 type messagePage struct {
 	Source   string    `json:"source,omitempty"`
@@ -42,15 +44,24 @@ type detail struct {
 func validFolder(value string) bool {
 	return len(value) > 0 && len(value) <= 2048 && strings.IndexFunc(value, unicode.IsControl) < 0
 }
-func addressList(values []*imap.Address, showName bool) string {
-	names := []string{}
+func envelopeAddresses(values []*imap.Address) []recipient {
+	addresses := make([]recipient, 0, len(values))
 	for _, v := range values {
+		// IMAP uses address records without a host as group delimiters.
 		if v == nil || v.HostName == "" || v.MailboxName == "" {
 			continue
 		}
-		address := v.Address()
-		if showName && v.PersonalName != "" {
-			address = v.PersonalName + " <" + address + ">"
+		addresses = append(addresses, recipient{Email: v.Address(), Name: v.PersonalName})
+	}
+	return addresses
+}
+
+func addressList(values []*imap.Address, showName bool) string {
+	names := make([]string, 0, len(values))
+	for _, v := range envelopeAddresses(values) {
+		address := v.Email
+		if showName && v.Name != "" {
+			address = v.Name + " <" + address + ">"
 		}
 		names = append(names, address)
 	}
@@ -60,11 +71,13 @@ func addressList(values []*imap.Address, showName bool) string {
 func messageSummary(m *imap.Message, validity uint32) summary {
 	id := strconv.FormatUint(uint64(validity), 10) + "." + strconv.FormatUint(uint64(m.Uid), 10)
 	seen := slices.ContainsFunc(m.Flags, func(flag string) bool { return strings.EqualFold(flag, imap.SeenFlag) })
-	s := summary{ID: id, Unread: !seen}
+	s := summary{ID: id, Unread: !seen, To: []recipient{}}
 	date := m.InternalDate
 	if m.Envelope != nil {
 		s.Subject = m.Envelope.Subject
 		s.From = addressList(m.Envelope.From, true)
+		s.To = envelopeAddresses(m.Envelope.To)
+		s.Cc = envelopeAddresses(m.Envelope.Cc)
 		if !m.Envelope.Date.IsZero() {
 			date = m.Envelope.Date
 		}

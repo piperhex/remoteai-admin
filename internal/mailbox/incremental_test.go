@@ -1,6 +1,7 @@
 package mailbox
 
 import (
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -88,8 +89,8 @@ func TestIncrementalReferencesAreScopedAndBounded(t *testing.T) {
 	known := parseKnown("2.7,5")
 	input := messagePage{Messages: []summary{{ID: "2.7", Unread: true}, {ID: "3.5"}, {ID: "2.4"}}, Total: 3}
 	page := compactPage(input, known)
-	if page.Messages[0] != (reference{"2.7", true}) || page.Messages[1] != input.Messages[1] ||
-		page.Messages[2] != input.Messages[2] {
+	if page.Messages[0] != (reference{"2.7", true}) || !reflect.DeepEqual(page.Messages[1], input.Messages[1]) ||
+		!reflect.DeepEqual(page.Messages[2], input.Messages[2]) {
 		t.Fatal(page)
 	}
 }

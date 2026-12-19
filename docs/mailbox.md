@@ -3,6 +3,21 @@
 The existing authenticated mailbox routes retain their v1 request and response contracts.
 Deploy the compatible server before enabling client optimizations. No data migration or new route is required.
 
+## Message addresses
+
+`GET /api/mailbox/providers` advertises `features.messageRecipients`. Full message summaries,
+previews and details on the existing `/api/mailbox/accounts/{id}/messages` routes add an ordered
+`to` array of `{email, name}` addresses and an optional `cc` array of the same shape. An empty
+`to` means no To address was disclosed. Both fields come from the selected message's IMAP
+envelope. Blind copies are never included. The original `from` and `replyTo` strings, send
+request, authentication and HTTP status codes are unchanged.
+
+Deploy the server first. Older clients can ignore the new fields. When the flag is present,
+clients omit summaries without `to` from incremental `known` hints and update cached details
+on opening. Incremental references still contain only `id` and `unread`. With an older server
+or an offline cache, show missing addresses as unavailable. The mailbox that received a copy
+can differ from the visible recipients.
+
 ## Folder discovery
 
 - `GET /api/mailbox/providers` advertises the optional boolean `features.deferredFolderCounts`.
