@@ -52,7 +52,7 @@ func readOfficialUsageSummary(tx *gorm.DB, owner string, start, now int64) (inte
 	if err != nil {
 		return nil, err
 	}
-	phases, err := readCurrentDeclines(tx, owner, "")
+	phases, err := readCurrentDeclines(tx, owner, "", now)
 	if err != nil {
 		return nil, err
 	}

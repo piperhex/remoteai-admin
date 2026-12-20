@@ -91,7 +91,7 @@ func assertUsageMatchesHistory(t *testing.T, db *gorm.DB, owner string) {
 		owner).Scan(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
-	current, err := readCurrentDeclines(db, owner, "account")
+	current, err := readCurrentDeclines(db, owner, "account", time.Now().Unix())
 	if err != nil {
 		t.Fatal(err)
 	}

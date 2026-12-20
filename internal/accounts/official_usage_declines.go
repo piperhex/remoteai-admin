@@ -7,15 +7,27 @@ import (
 )
 
 type storedQuotaDecline struct {
-	AccountID   string
-	QuotaWindow quotaWindow
-	Phase       quotaDecline `gorm:"embedded"`
+	AccountID    string
+	QuotaWindow  quotaWindow
+	Phase        quotaDecline `gorm:"embedded"`
+	WindowAbsent bool         `gorm:"->"`
 }
 
-func readCurrentDeclines(tx *gorm.DB, owner, account string) ([]storedQuotaDecline, error) {
-	query := tx.Table("official_quota_v2_declines").Where("owner_id=? AND is_current", owner)
+func readCurrentDeclines(tx *gorm.DB, owner, account string, now int64) ([]storedQuotaDecline, error) {
+	// EndTs advances for both windows, even when only one was reported. For an
+	// unknown latest value without a recent baseline, check that this window
+	// actually appeared on any device. Conflicting readings still count.
+	cutoff := now - quotaObservationRetentionSeconds
+	query := tx.Table("official_quota_v2_declines AS d").Where("d.owner_id=? AND d.is_current", owner).
+		Select(`d.*, CASE WHEN d.remaining IS NOT NULL OR (d.start_remaining IS NOT NULL AND d.start_ts>=?)
+			THEN false ELSE NOT EXISTS (
+				SELECT 1 FROM official_quota_v2_observations o
+				WHERE o.owner_id=d.owner_id AND o.account_id=d.account_id AND o.ts>=?
+				AND CASE d.quota_window WHEN 'primary' THEN o.primary_remaining
+					ELSE o.secondary_remaining END IS NOT NULL
+			) END AS window_absent`, cutoff, cutoff)
 	if account != "" {
-		query = query.Where("account_id=?", account)
+		query = query.Where("d.account_id=?", account)
 	}
 	var rows []storedQuotaDecline
 	err := query.Find(&rows).Error
@@ -25,6 +37,9 @@ func readCurrentDeclines(tx *gorm.DB, owner, account string) ([]storedQuotaDecli
 func groupQuotaDeclines(phases []storedQuotaDecline) map[string][]storedQuotaDecline {
 	result := make(map[string][]storedQuotaDecline)
 	for _, phase := range phases {
+		if phase.WindowAbsent {
+			continue
+		}
 		result[phase.AccountID] = append(result[phase.AccountID], phase)
 	}
 	return result
@@ -35,7 +50,10 @@ func updateQuotaDeclines(tx *gorm.DB, options reportAccountOptions, phases []sto
 	cutoff := options.quotaCutoff()
 	expired := false
 	for _, phase := range phases {
-		expired = expired || phase.Phase.EndTs < cutoff || phase.Phase.StartTs < options.Now-usageRetentionSeconds
+		if phase.WindowAbsent || phase.Phase.EndTs < cutoff || phase.Phase.StartTs < options.Now-usageRetentionSeconds {
+			expired = true
+			break
+		}
 	}
 	if len(changes.quotas) > 0 || expired {
 		start := quotaReadStart(phases, changes.quotas, cutoff)
@@ -97,17 +115,17 @@ func quotaReadStart(phases []storedQuotaDecline, changes []quotaObservation, cut
 
 // An ongoing decline may straddle the raw history boundary. Reuse only its
 // summarized starting percentage, never old device observations. A rebound in
-// the retained points still starts a new phase, and a full week of silence
-// retires the old baseline.
+// the retained points still starts a new phase. Neither a different window
+// nor a stored baseline is evidence that this window is still present.
 func quotaHistoryWithBaseline(points []quotaObservation, window quotaWindow,
 	phases []storedQuotaDecline, now int64) []quotaObservation {
-	if len(points) == 0 {
+	if !quotaWindowObserved(points, window) {
 		return nil
 	}
 	cutoff := now - quotaObservationRetentionSeconds
 	for _, current := range phases {
 		p := current.Phase
-		if current.QuotaWindow != window || p.StartRemaining == nil || p.StartTs >= cutoff ||
+		if current.WindowAbsent || current.QuotaWindow != window || p.StartRemaining == nil || p.StartTs >= cutoff ||
 			p.EndTs < cutoff || p.StartTs < now-usageRetentionSeconds {
 			continue
 		}

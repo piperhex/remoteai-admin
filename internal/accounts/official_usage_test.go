@@ -87,6 +87,29 @@ func TestQuotaHistoryUsesOnlyAnOngoingBaseline(t *testing.T) {
 	}
 }
 
+func TestHistoricalBaselineCannotSupplyMissingWindow(t *testing.T) {
+	const now = 100 * 86400
+	cutoff := int64(now - quotaObservationRetentionSeconds)
+	phases := []storedQuotaDecline{{QuotaWindow: secondaryQuota, Phase: quotaDecline{
+		StartTs: cutoff - 1, EndTs: now - 60, StartRemaining: usagePtr(100.0),
+	}}}
+	points := []quotaObservation{usagePoint(cutoff, 100), usagePoint(now, 94)}
+	history := quotaHistoryWithBaseline(points, secondaryQuota, phases, now)
+	if phase := latestQuotaDecline(history, secondaryQuota); phase != nil {
+		t.Fatalf("primary-only reports renewed the missing secondary window: %+v", phase)
+	}
+
+	// Conflicting devices establish that the secondary limit exists even if its value is unknown.
+	points = mergeQuotaObservations([]quotaObservation{
+		{Ts: now, Secondary: usagePtr(50.0)}, {Ts: now, Secondary: usagePtr(60.0)},
+	})
+	history = quotaHistoryWithBaseline(points, secondaryQuota, phases, now)
+	if phase := latestQuotaDecline(history, secondaryQuota); phase == nil || phase.Remaining != nil ||
+		phase.StartTs != cutoff-1 {
+		t.Fatalf("lost an observed but conflicting secondary window: %+v", phase)
+	}
+}
+
 func TestFlatObservationKeepsBaselineAndAccumulatesCost(t *testing.T) {
 	phase := latestQuotaDecline([]quotaObservation{
 		usagePoint(120, 80), usagePoint(180, 60), usagePoint(240, 60),

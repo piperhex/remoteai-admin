@@ -91,7 +91,7 @@ func TestQuotaRetentionIgnoresBacklogOnReports(t *testing.T) {
 		Count(&left).Error; err != nil || left == 0 {
 		t.Fatalf("report did not leave a bounded backlog: %d, %v", left, err)
 	}
-	phases, err := readCurrentDeclines(db, owner, "")
+	phases, err := readCurrentDeclines(db, owner, "", now)
 	if err != nil || len(phases) != 1 || phases[0].Phase.StartTs != now || phases[0].Phase.DeclinePercent != 0 {
 		t.Fatalf("expired observations entered the estimate: %+v, %v", phases, err)
 	}

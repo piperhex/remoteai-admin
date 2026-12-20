@@ -63,7 +63,7 @@ func (o reportAccountOptions) quotaCutoff() int64 {
 
 func storeAccountUsage(tx *gorm.DB, options reportAccountOptions) error {
 	owner, account := options.Owner, options.Account.AccountID
-	phases, err := readCurrentDeclines(tx, owner, account)
+	phases, err := readCurrentDeclines(tx, owner, account, options.Now)
 	if err != nil {
 		return err
 	}
