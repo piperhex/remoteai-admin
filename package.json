@@ -1,7 +1,7 @@
 {
   "name": "@remoteai/admin",
   "private": true,
-  "version": "0.1.0",
+  "version": "2.6.0",
   "type": "module",
   "scripts": {
     "check": "node scripts/check-contract.mjs && npm run check:i18n && go vet ./... && go test ./...",
