@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -23,9 +24,16 @@ func TestLoungeLargeAvatarSubscriptionsFitClientFrameLimit(t *testing.T) {
 	write(t, client, incoming{Type: "profile-watch", Watch: ids})
 	received := 0
 	for received < len(ids) {
+		// Bound each read independently of the handshake and decoding earlier batches.
+		if err := client.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
 		_, data, err := client.ReadMessage()
-		if err != nil || len(data) > maxFrameBytes {
-			t.Fatal("profile response exceeded client frame limit", err)
+		if err != nil {
+			t.Fatalf("read profile batch after %d of %d avatars: %v", received, len(ids), err)
+		}
+		if len(data) > maxFrameBytes {
+			t.Fatalf("profile response exceeded client frame limit: %d bytes", len(data))
 		}
 		var frame struct {
 			Type     string          `json:"type"`
