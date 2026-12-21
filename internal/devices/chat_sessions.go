@@ -80,6 +80,15 @@ func (s *chatSessions) join(client *peer, identity chatIdentity, message platfor
 		}
 		s.desktops[key] = client
 		registered := platform.JSON{"type": "registered"}
+		if message["p2pDiscovery"] == true {
+			// The registration is authenticated, but has no peer or session grant.
+			// Send only public binding endpoints, never TURN credentials or network secrets.
+			registered["p2pDiscovery"] = platform.JSON{
+				"iceServers":      ice,
+				"tcpPunch":        platform.JSON{"servers": s.hot.tcpConfig["servers"]},
+				"nativeTraversal": platform.JSON{"stunServers": s.hot.nativeConfig["stunServers"]},
+			}
+		}
 		if events {
 			registered["assistanceEvents"] = true
 		}
