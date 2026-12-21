@@ -76,14 +76,20 @@ func startSTUN(config platform.Config) (*stunServer, error) {
 	if port == 0 {
 		return nil, nil
 	}
-	address, err := net.ResolveUDPAddr(
-		"udp4",
-		net.JoinHostPort(config.Get("CHAT_STUN_BIND", "0.0.0.0"), strconv.Itoa(port)),
-	)
+	return listenSTUN(config.Get("CHAT_STUN_BIND", "0.0.0.0"), port)
+}
+
+func listenSTUN(host string, port int) (*stunServer, error) {
+	// Preserve the IPv4 listener unless the operator explicitly selects an IPv6 address.
+	network := "udp4"
+	if strings.Contains(host, ":") {
+		network = "udp"
+	}
+	address, err := net.ResolveUDPAddr(network, net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		return nil, err
 	}
-	conn, err := net.ListenUDP("udp4", address)
+	conn, err := net.ListenUDP(network, address)
 	if err != nil {
 		slog.Error("chat STUN unavailable", "error", err)
 		return nil, nil

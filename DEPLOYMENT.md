@@ -495,6 +495,9 @@ Get-FileHash -LiteralPath $archive -Algorithm SHA256
 HTTP 默认只发布 `127.0.0.1:8080`，Kong 通过容器网络访问 Go。保留实际生产别名和覆盖文件。
 内置 STUN 默认监听并发布 UDP 3478；`CHAT_STUN_URLS=stun:你的公网域名:3478`
 需要匹配公网映射、安全组和防火墙。UDP 不经过 Kong。
+默认监听 IPv4。要查询 IPv6 出口，可将 `CHAT_STUN_BIND` 设为本机 IPv6 地址，
+在 `CHAT_STUN_URLS` 里使用带 AAAA 记录的域名或 `stun:[公网IPv6]:3478`，
+并确认容器和公网 UDP 路由可达且保留来源地址。`CHAT_STUN_BIND=::` 可在支持双栈的系统上同时监听两种地址。
 可选 TCP 打洞发现服务使用 `CHAT_TCP_URLS=tcp://你的公网域名:3478`，
 并设置 `CHAT_TCP_LISTEN=0.0.0.0:3478`，开放公网 TCP 3478。
 Compose 使用 `ADMIN_GO_TCP_BIND` / `ADMIN_GO_TCP_PORT` 控制宿主机映射。

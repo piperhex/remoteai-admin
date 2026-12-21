@@ -47,6 +47,49 @@ func TestSTUNBindingAndMalformedPackets(t *testing.T) {
 	}
 }
 
+func TestSTUNReportsActualSourceOnBothFamilies(t *testing.T) {
+	for _, host := range []string{"127.0.0.1", "::1"} {
+		t.Run(host, func(t *testing.T) {
+			if host == "::1" {
+				probe, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6loopback})
+				if err != nil {
+					t.Skip("IPv6 loopback is unavailable")
+				}
+				probe.Close()
+			}
+			server, err := listenSTUN(host, 0)
+			if err != nil || server == nil {
+				t.Fatalf("STUN listener unavailable: %v", err)
+			}
+			defer server.close()
+			client, err := net.DialUDP("udp", nil, server.conn.LocalAddr().(*net.UDPAddr))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			if err := client.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			request := make([]byte, stunHeaderBytes)
+			binary.BigEndian.PutUint16(request, 1)
+			binary.BigEndian.PutUint32(request[4:8], stunCookie)
+			copy(request[8:], "binding-test")
+			if _, err := client.Write(request); err != nil {
+				t.Fatal(err)
+			}
+			var packet [maxSTUNPacket]byte
+			n, err := client.Read(packet[:])
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := bindingResponse(request, client.LocalAddr().(*net.UDPAddr))
+			if !bytes.Equal(packet[:n], want) {
+				t.Fatal("binding reply does not match the source address and port")
+			}
+		})
+	}
+}
+
 func TestSignalsDoNotForwardKeyMetadata(t *testing.T) {
 	key := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	signal, err := chatSignal(platform.JSON{"kind": "key", "key": key, "generation": float64(4), "extra": "secret"})
