@@ -150,7 +150,7 @@ func diagnosticFrame(message platform.JSON) ([]interface{}, string) {
 func diagnosticSignal(fields []interface{}, id string, payload platform.JSON) ([]interface{}, string) {
 	kind, _ := payload["kind"].(string)
 	switch kind {
-	case "key", "sdp", "ice", "tcp":
+	case "key", "sdp", "ice":
 	default:
 		return nil, ""
 	}
@@ -169,10 +169,6 @@ func diagnosticSignal(fields []interface{}, id string, payload platform.JSON) ([
 		ipv6 := len(parts) > 4 && strings.Contains(parts[4], ":")
 		return append(fields, "candidate_type", candidateType, "ipv6", ipv6),
 			fmt.Sprintf("ice:%s:%s:%t", id, candidateType, ipv6)
-	}
-	if kind == "tcp" {
-		addresses, _ := payload["addresses"].([]interface{})
-		return append(fields, "candidate_count", len(addresses)), ""
 	}
 	return fields, ""
 }

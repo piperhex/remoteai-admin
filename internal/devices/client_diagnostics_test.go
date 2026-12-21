@@ -34,6 +34,24 @@ func TestClientDiagnosticsSanitizeAndBoundReports(t *testing.T) {
 	}
 }
 
+func TestDiagnosticsKeepMeshTCPButDropRetiredTransport(t *testing.T) {
+	d, buffer := diagnosticFixture()
+	d.queued(platform.JSON{"type": "signal", "sessionId": "session", "payload": platform.JSON{"kind": "tcp"}})
+	for _, event := range []string{"tcp-discovery", "tcp-dial"} {
+		d.clientEvent("session", platform.JSON{"event": event, "transport": "tcp"})
+	}
+	if buffer.Len() != 0 {
+		t.Fatal("retired signaling or telemetry entered the log")
+	}
+	d.clientEvent("session", platform.JSON{"event": "path-selected", "transport": "tcp"})
+	d.clientEvent("session", platform.JSON{"event": "path-selected", "transport": "mesh", "protocol": "tcp"})
+	output := buffer.String()
+	if strings.Contains(output, `"transport":"tcp"`) || !strings.Contains(output, `"transport":"mesh"`) ||
+		!strings.Contains(output, `"protocol":"tcp"`) {
+		t.Fatal("TCP must be preserved as a protocol only")
+	}
+}
+
 func TestNativePunchOutcomesSurviveNoiseAndRemainRedacted(t *testing.T) {
 	d, buffer := diagnosticFixture()
 	for range clientDiagnosticLimit {

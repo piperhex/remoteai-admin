@@ -15,14 +15,14 @@ const maxDiagnosticInteger = 1<<53 - 1
 
 var clientDiagnosticEvents = strings.Fields(`mode relay-timeout peer-created peer-create-failed peer-state peer-retry
 peer-offer-failed peer-signal-failed channel-closed link-failed path-state path-selected candidate-rejected
-tcp-discovery tcp-dial ice-state ice-gathering ice-candidate ice-error ice-summary sdp-state desktop-start desktop-stage
+ice-state ice-gathering ice-candidate ice-error ice-summary sdp-state desktop-start desktop-stage
 desktop-failed desktop-closed native-state native-punch diagnostic-throttled`)
 
 var clientDiagnosticEnums = map[string]string{
-	"scope": "chat desktop", "transport": "rtc tcp mesh",
+	"scope": "chat desktop", "transport": "rtc mesh",
 	"state": "new checking connecting connected completed disconnected failed closed",
 	"mode":  "connecting direct relay offline",
-	"stage": "starting ready failed exhausted gathering complete offer answer engine-start engine-failed " +
+	"stage": "starting ready failed gathering complete offer answer engine-start engine-failed " +
 		"discovery stream-connect stream-failed stream-open stopped selected skipped cancelled " +
 		"runtime-check capture-open fallback-open request-open lease-renew status signal",
 	"desktopError": "screen-permission accessibility-permission desktop-disabled macos-version " +
