@@ -36,7 +36,6 @@ type ChatGateway struct {
 	ice         []platform.JSON
 	maintenance *chatMaintenance
 	stun        *stunServer
-	tcp         *tcpPunchServer
 	media       *mediarelay.Proxy
 }
 
@@ -77,14 +76,6 @@ func newChatGateway(service *Service) (*ChatGateway, error) {
 		if stun != nil {
 			stun.close()
 		}
-		return nil, err
-	}
-	if err := gateway.startTCPPunch(); err != nil {
-		gateway.maintenance.cancel()
-		if stun != nil {
-			stun.close()
-		}
-		gateway.media.Close()
 		return nil, err
 	}
 	gateway.maintenance.start(gateway.maintenanceTasks())
@@ -370,7 +361,6 @@ func (runtime *Runtime) Close() error {
 	g := runtime.chat
 	g.maintenance.cancel()
 	g.media.Close()
-	g.tcp.close()
 	g.maintenance.stop()
 	g.mu.Lock()
 	for client, state := range g.connections {

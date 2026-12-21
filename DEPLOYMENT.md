@@ -520,24 +520,15 @@ HTTP 默认只发布 `127.0.0.1:8080`，Kong 通过容器网络访问 Go。保�
 默认监听 IPv4。要查询 IPv6 出口，可将 `CHAT_STUN_BIND` 设为本机 IPv6 地址，
 在 `CHAT_STUN_URLS` 里使用带 AAAA 记录的域名或 `stun:[公网IPv6]:3478`，
 并确认容器和公网 UDP 路由可达且保留来源地址。`CHAT_STUN_BIND=::` 可在支持双栈的系统上同时监听两种地址。
-可选 TCP 打洞发现服务使用 `CHAT_TCP_URLS=tcp://你的公网域名:3478`，
-并设置 `CHAT_TCP_LISTEN=0.0.0.0:3478`，开放公网 TCP 3478。
-Compose 使用 `ADMIN_GO_TCP_BIND` / `ADMIN_GO_TCP_PORT` 控制宿主机映射。
-`CHAT_TCP_URLS` 留空时不启动 TCP 服务，也不向客户端启用新路径；映射端口仍由 Compose 预留，
-若该 TCP 端口已有其他服务，需调整映射或在覆盖文件中删除它。
-可用逗号填写最多两个发现地址；第二个应位于另一公网地址以提供冗余。
-IPv6 需使用 `tcp://[公网IPv6]:3478` 并配置对应 IPv6 监听、容器路由及防火墙。
-发现服务必须直接接收 TCP 连接，不能放在会改写来源地址的 HTTP 反向代理后面。
-它只返回连接来源地址，不中转聊天内容；远程桌面视频仍使用原有 ICE/TURN。
-当前新增 TCP 路径支持桌面与 Android；Web、iOS 和旧客户端继续使用现有 WebRTC/中转。
-PC 发起端和被控端都需要带 TCP 协商的版本；仅更新被控端不会为旧 PC 发起端启用 TCP。
-服务端在会话恢复时重新下发已协商的 TCP 发现配置，原生层据此恢复目标地址权限。
-如果客户端网络把发现域名解析为 `198.18.0.0/15` 等代理假 IP，应优先使用运维确认的固定公网 IP
-配置 STUN 与 TCP 发现地址，例如 `stun:公网IPv4:3478` 和 `tcp://公网IPv4:3478`。
-使用同一本地 socket 对比域名与实际 IP 的映射，再从公网验证 UDP/TCP 发现回应。
-字面 IP 可以消除该域名解析路径的干扰，但不能保证跨 NAT 打洞成功，也不绕过客户端网络策略。
+
+管理后端不再监听或映射独立聊天打洞使用的 TCP 3478 端口。升级时可移除旧的聊天 TCP 发现配置，
+并检查自定义 Compose 覆盖文件。旧客户端仍可注册和恢复会话，双方继续协商 WebRTC 和 EasyTier，
+直连不可用时回退到 WebSocket 中转。EasyTier 的节点端口和远程桌面 TURN 配置保持不变。
+
+如果客户端把 STUN 域名解析为 `198.18.0.0/15` 等代理假 IP，可配置运维确认的固定公网 IP，
+例如 `stun:公网IPv4:3478`。使用同一个 UDP 套接字对比域名和实际 IP 的映射，再从公网验证响应。
 使用外部 STUN 或设置 `CHAT_STUN_PORT=0` 时，应在覆盖文件中用 `ports: !override`
-移除基础 UDP 映射，避免它指向端口 0；按需保留 HTTP 和 TCP 发现端口，此语法需要 Compose 2.24.4+。
+移除基础 UDP 映射，避免它指向端口 0；保留 HTTP 映射。此语法需要 Compose 2.24.4+。
 
 ## 加载并更新 Go
 
@@ -688,7 +679,8 @@ CHAT_RENDEZVOUS_SECRET=replace-with-a-separate-random-secret-at-least-32-charact
 
 `CHAT_NATIVE_PEERS` 最多四个自有节点地址。开放节点的 11010/TCP 和 11010/UDP；双栈域名应同时具备
 A/AAAA 记录及 IPv6 防火墙放行。`CHAT_NATIVE_STUN` 需要至少两个独立可用的 UDP STUN 端点，检测不同目的地址
-下的 NAT 映射；不要把同一端点的重复名称当成独立服务器。节点只负责发现和打洞协调，禁用数据转发，不计作 P2P 中继。
+下的 NAT 映射。请勿将同一端点的重复名称当成独立服务器。要支持 EasyTier 的 TCP 出口查询，
+还需确保这些 STUN 端点接受 TCP 绑定请求。节点只负责发现和打洞协调，禁用数据转发，不计作 P2P 中继。
 原有 WebSocket 中继继续兜底。发布前检查节点监听、STUN 可达性，以及两端的 `path-state` / `path-selected` 诊断。
 
 STUN 节点还必须从客户端所在网络验证：使用同一个 UDP socket 依次访问各节点，并重复请求，比较公网 IP

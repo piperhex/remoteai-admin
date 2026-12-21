@@ -20,7 +20,6 @@ type hotSession struct {
 	desktop                  chatEndpoint
 	mobile                   *chatEndpoint
 	expires                  time.Time
-	tcp                      bool
 	native                   bool
 	assistanceID             string
 }
@@ -35,13 +34,11 @@ type hotJoin struct {
 	message  platform.JSON
 	desktop  chatEndpoint
 	ice      []platform.JSON
-	tcp      bool
 	native   bool
 }
 
 // Access is serialized by chatSessions.mu; credentials remain in process memory only.
 type hotSessions struct {
-	tcpConfig    platform.JSON
 	nativeConfig platform.JSON
 	limit        float64
 	sessions     map[string]*hotSession
@@ -189,10 +186,6 @@ func (s *hotSessions) join(input hotJoin) error {
 	if native := s.nativeTraversal(session); native != nil {
 		common["nativeTraversal"] = native
 	}
-	if s.tcpConfig != nil && input.tcp && input.message["tcpPunch"] == true {
-		session.tcp = true
-		common["tcpPunch"] = s.tcpConfig
-	}
 	if s.desktopICE != nil {
 		common["desktopIceServers"] = s.desktopICE(session.owner, expires)
 	}
@@ -221,7 +214,6 @@ func (s *hotSessions) resume(input hotJoin, value interface{}) error {
 		input.client.close(4004, "Waiting for PC session")
 		return nil
 	}
-	session.tcp = s.tcpConfig != nil && input.tcp && input.message["tcpPunch"] == true
 	session.native = session.native && input.native && input.message["nativeTraversal"] == true
 	previous := session.mobile
 	session.cancelBulk()
@@ -254,9 +246,6 @@ func (s *hotSessions) notifyReady(session *hotSession, renewed bool) {
 	}
 	if native := s.nativeTraversal(session); native != nil {
 		message["nativeTraversal"] = native
-	}
-	if session.tcp {
-		message["tcpPunch"] = s.tcpConfig
 	}
 	if s.desktopICE != nil {
 		message["desktopIceServers"] = s.desktopICE(session.owner, session.expires)
@@ -322,9 +311,6 @@ func (s *hotSessions) forward(session *hotSession, target *peer, message platfor
 		payload, err := chatSignal(message["payload"])
 		if err != nil {
 			return err
-		}
-		if payload["kind"] == "tcp" && !session.tcp {
-			return errors.New("TCP paths not negotiated")
 		}
 		target.send(platform.JSON{"type": "signal", "sessionId": session.id, "payload": payload}, nil)
 		return nil

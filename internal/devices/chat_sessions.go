@@ -12,7 +12,6 @@ import (
 type desktopInfo struct {
 	expires          time.Time
 	version          float64
-	tcp              bool
 	native           bool
 	assistance       bool
 	assistanceEvents bool
@@ -72,7 +71,7 @@ func (s *chatSessions) join(client *peer, identity chatIdentity, message platfor
 		}
 		events := !client.serviceHost.Load() && message["assistanceEvents"] == true
 		s.info[client] = desktopInfo{expires: identity.expires, version: version,
-			tcp: message["tcpPunch"] == true, native: message["nativeTraversal"] == true,
+			native:     message["nativeTraversal"] == true,
 			assistance: message["remoteAssistance"] == true, assistanceEvents: events}
 		if previous := s.desktops[key]; previous != nil && previous != client {
 			s.disconnectLocked(previous, false)
@@ -85,7 +84,6 @@ func (s *chatSessions) join(client *peer, identity chatIdentity, message platfor
 			// Send only public binding endpoints, never TURN credentials or network secrets.
 			registered["p2pDiscovery"] = platform.JSON{
 				"iceServers":      ice,
-				"tcpPunch":        platform.JSON{"servers": s.hot.tcpConfig["servers"]},
 				"nativeTraversal": platform.JSON{"stunServers": s.hot.nativeConfig["stunServers"]},
 			}
 		}
@@ -126,7 +124,7 @@ func (s *chatSessions) joinMobile(
 	}
 	if message["transportVersion"] == float64(2) && info.version == 2 {
 		return s.hot.join(hotJoin{client, identity, message,
-			chatEndpoint{desktop, info.expires}, ice, info.tcp, info.native})
+			chatEndpoint{desktop, info.expires}, ice, info.native})
 	}
 	if resuming {
 		client.close(4004, "Session unavailable")
