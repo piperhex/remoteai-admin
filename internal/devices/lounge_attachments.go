@@ -15,6 +15,15 @@ func (g *ChatGateway) connectAttachment(client *peer, identity chatIdentity, fra
 	if err != nil || !ok || len(grant) > 8192 || g.service.deps.LoungeAttachment == nil {
 		return errors.New("invalid attachment request")
 	}
+	if verify := g.service.deps.LoungeImage; frame["imageStreamV1"] == true && verify != nil {
+		image, err := verify(grant, identity.owner)
+		if err != nil {
+			client.send(platform.JSON{"type": "attachment-unavailable", "id": request, "reason": "grant"}, nil)
+			return nil
+		}
+		return g.sessions.pairAttachment(client, platform.JSON{"id": request, "owner": image.Owner,
+			"device": image.Device, "fileId": image.ID, "imageSize": image.Size}, g.ice)
+	}
 	owner, device, fileID, err := g.service.deps.LoungeAttachment(grant, identity.owner)
 	if err != nil || mindMapID.MatchString(fileID) || noteID.MatchString(fileID) ||
 		boardID.MatchString(fileID) || workbookID.MatchString(fileID) {
@@ -31,7 +40,10 @@ func (s *chatSessions) pairAttachment(client *peer, request platform.JSON, ice [
 	if !ok || !viewer.attachments {
 		return errors.New("invalid attachment client")
 	}
-	if s.attachmentCount(client) >= maxLoungeDevices {
+	if s.connectOriginalImage(client, request, ice) {
+		return nil
+	}
+	if !s.attachmentSlot(client) {
 		client.send(platform.JSON{"type": "attachment-unavailable", "id": request["id"]}, nil)
 		return nil
 	}
@@ -56,6 +68,12 @@ func (s *chatSessions) pairAttachment(client *peer, request platform.JSON, ice [
 // Caller holds mu and has verified both peers and the signed attachment request.
 func (s *chatSessions) pairAttachmentSource(client, source *peer, request platform.JSON, ice []platform.JSON) {
 	viewer, info := s.lounge[client], s.lounge[source]
+	if size, ok := request["imageSize"].(int64); ok && size > 0 && viewer.images && info.images {
+		if !s.connectImagePeer(client, source, request, ice) {
+			client.send(platform.JSON{"type": "attachment-unavailable", "id": request["id"]}, nil)
+		}
+		return
+	}
 	id := uuid.NewString()
 	s.sessions[id] = &chatSession{id: id, owner: viewer.identity.owner, desktop: source, mobile: client,
 		started: time.Now(), relay: true}

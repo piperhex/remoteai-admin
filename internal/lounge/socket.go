@@ -40,14 +40,14 @@ func (h *hub) serve(c *gin.Context) {
 }
 
 func (h *hub) read(client *peer) {
-	window, count, receiptCount, bytes := time.Now(), 0, 0, 0
+	window, count, receiptCount, lookups, bytes := time.Now(), 0, 0, 0, 0
 	for {
 		kind, data, err := client.conn.ReadMessage()
 		if err != nil || kind != websocket.TextMessage {
 			return
 		}
 		if time.Since(window) >= 10*time.Second {
-			window, count, receiptCount, bytes = time.Now(), 0, 0, 0
+			window, count, receiptCount, lookups, bytes = time.Now(), 0, 0, 0, 0
 		}
 		bytes += len(data)
 		if bytes > 2*maxFrameBytes {
@@ -57,7 +57,12 @@ func (h *hub) read(client *peer) {
 		if json.Unmarshal(data, &input) != nil {
 			return
 		}
-		if input.Type == "receipt" || input.Type == "receipt-confirm" || input.Type == "image-pending" ||
+		if input.Type == "image-targets" {
+			lookups++
+			if lookups > 30 {
+				continue // Optional previews cannot consume the live message or receipt budget.
+			}
+		} else if input.Type == "receipt" || input.Type == "receipt-confirm" || input.Type == "image-pending" ||
 			input.Type == "group-read" || input.Type == "group-read-confirm" {
 			receiptCount++
 		} else {
@@ -111,6 +116,8 @@ func (h *hub) receiveAction(client *peer, input incoming) bool {
 		return false
 	}
 	switch input.Type {
+	case "image-targets":
+		h.sendImageTargets(client, input)
 	case "image-grant-request", "image-grant-approve":
 		h.renewImageGrant(client, input)
 	case "avatar":
@@ -144,6 +151,9 @@ func (h *hub) receiveMessage(client *peer, input incoming) bool {
 		return false
 	}
 	if h.maySend(client, input.ID) {
+		if client.previewKey(input.To == "") == "" || !validPreview(input) {
+			input.Preview = nil
+		}
 		if err := h.prepareAttachments(client, &input); err != nil {
 			h.reject(client, input.ID, "client.lounge.attachmentLimit")
 			return true
@@ -203,6 +213,8 @@ func (h *hub) authorize(client *peer, input incoming) bool {
 	client.groupAcks = input.GroupAcks
 	client.groupReads = input.GroupReads
 	client.avatarCache = input.AvatarCache && h.profiles != nil
+	client.imageKey = imagePublicKey(input.ImageKey)
+	client.groupImageKey = imagePublicKey(input.GroupImageKey)
 	client.applyRelationships(privacy)
 	h.clients[client] = true
 	h.indexContactPeerLocked(client)
@@ -245,10 +257,13 @@ func (h *hub) sendReadyLocked(client *peer, value policy, privacy relationships,
 		GroupReads           bool      `json:"groupReads"`
 		Bookmarks            bool      `json:"bookmarks"`
 		BrowserData          bool      `json:"browserData"`
+		ImagePreview         bool      `json:"imagePreviewV1,omitempty"`
+		ImageCache           bool      `json:"imageCacheV1,omitempty"`
 	}{"ready", user, value, h.onlineForLocked(value.Moderator), true, privacy.Blocked, true,
 		h.profiles != nil, h.directPolicy != nil, h.accountLookup != nil, h.names != nil, h.savedContacts != nil,
 		h.directPolicy != nil, h.notifications != nil, muted, h.attachmentPolicy != nil, true, client.avatarCache, true,
-		h.bookmarks != nil, h.browserData != nil})
+		h.bookmarks != nil, h.browserData != nil, client.imageKey != "" && h.attachmentPolicy != nil,
+		client.imageKey != "" && h.imageCache})
 	if err != nil {
 		return false
 	}

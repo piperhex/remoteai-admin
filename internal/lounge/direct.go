@@ -115,7 +115,7 @@ func (h *hub) relayDirect(sender *peer, input incoming, target account) bool {
 	for client := range h.clients {
 		if h.activeLocked(client) && client.direct && (!input.Receipts || client.receipts) &&
 			client.user.ID == target.ID && !client.blocks[sender.user.ID] {
-			delivered = client.enqueue(frames.forPeer(client)) || delivered
+			delivered = client.enqueue(frames.withPreview(client, sender, input.Preview, false)) || delivered
 		}
 	}
 	if !delivered {

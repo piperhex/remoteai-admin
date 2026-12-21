@@ -17,6 +17,7 @@ type loungePeer struct {
 	key         string
 	attachments bool
 	recovery    bool
+	images      bool
 }
 
 // A lounge ticket grants only same-account history pairing, never control of a registered computer.
@@ -49,9 +50,14 @@ func (s *chatSessions) joinLounge(client *peer, identity chatIdentity, message p
 		return errors.New("too many lounge devices")
 	}
 	attachments := message["purpose"] == "attachments"
-	s.lounge[client] = loungePeer{identity: identity, key: key, attachments: attachments,
+	images := attachments && message["imageStreamV1"] == true && client.binaryBulk.Load()
+	s.lounge[client] = loungePeer{identity: identity, key: key, attachments: attachments, images: images,
 		recovery: attachments && message["attachmentRecovery"] == true}
-	client.send(platform.JSON{"type": "sync-registered", "expiresAt": identity.expires.UnixMilli()}, nil)
+	registered := platform.JSON{"type": "sync-registered", "expiresAt": identity.expires.UnixMilli()}
+	if images {
+		registered["imageStreamV1"] = true
+	}
+	client.send(registered, nil)
 	for other, info := range others {
 		if attachments || info.attachments {
 			continue

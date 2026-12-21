@@ -27,6 +27,7 @@ func Register(router *gin.Engine, deps *platform.Dependencies) (func(), error) {
 		return nil, err
 	}
 	hub := newHub(key)
+	hub.imageCache = deps.Config.LoungeImageCopies()
 	hub.policies = postgresPolicies{db: deps.DB}
 	hub.relationships = postgresRelationships{db: deps.DB}
 	hub.accountLookup = postgresRelationships{db: deps.DB}

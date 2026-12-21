@@ -12,6 +12,8 @@ import (
 )
 
 type relayDelivery struct {
+	stopImageCopy    func()
+	image            bool
 	sessionDone      <-chan struct{}
 	owner, sessionID string
 	source, target   *peer
@@ -79,6 +81,17 @@ func (g *ChatGateway) deliverMeteredRelay(delivery relayDelivery, frame platform
 			return
 		}
 		output := g.bulkOutput(delivery, data, meter)
+		if delivery.image {
+			// This dedicated attachment reader can apply TCP backpressure outside chatSessions.mu.
+			if err := delivery.waitFileRelay(output); err != nil {
+				if delivery.stopImageCopy != nil {
+					delivery.stopImageCopy()
+				} else {
+					g.sessions.stopImageRelay(delivery)
+				}
+			}
+			return
+		}
 		delivery.source.dispatchBulk(bulkDispatchItem{frame: output, delivery: delivery,
 			fail: func() { g.sessions.stopBulkSession(delivery) }})
 		return

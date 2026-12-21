@@ -25,6 +25,9 @@ const (
 )
 
 type incoming struct {
+	ImageKey       string                     `json:"imageKeyV1"`
+	GroupImageKey  string                     `json:"groupImageKeyV1"`
+	Preview        *imagePreview              `json:"imagePreview,omitempty"`
 	MessageID      string                     `json:"messageId"`
 	FileID         string                     `json:"fileId"`
 	Proof          string                     `json:"proof"`

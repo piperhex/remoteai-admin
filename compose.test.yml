@@ -93,6 +93,8 @@ services:
       POSTGRES_DB_SYNCHRONIZE: "false"
       REDIS_HOST: redis-go
       CHAT_BULK_LEASES_ENABLED: "${CHAT_BULK_LEASES_ENABLED:-false}"
+      LOUNGE_IMAGE_STREAM_ENABLED: "${LOUNGE_IMAGE_STREAM_ENABLED:-true}"
+      LOUNGE_IMAGE_CACHE_ENABLED: "${LOUNGE_IMAGE_CACHE_ENABLED:-false}"
     ports: ["127.0.0.1:28081:8080", "127.0.0.1:13478:3478/udp"]
     volumes: ["${ADMIN_UI_PUBLIC:-../admin-ui/dist}:/app/public:ro", "./testdata:/fixtures:ro"]
     depends_on:

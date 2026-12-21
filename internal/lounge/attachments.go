@@ -18,6 +18,7 @@ import (
 
 const maxAttachments = 3
 const attachmentKeyID = "lounge-attachment-v1"
+const imageCopyLifetime = 10 * time.Minute
 
 func (h *hub) attachmentKey() []byte {
 	key := h.directKey
@@ -40,6 +41,7 @@ type attachment struct {
 }
 
 type attachmentClaims struct {
+	CopyUntil  int64      `json:"copyUntil,omitempty"`
 	Generation int64      `json:"generation"`
 	Device     string     `json:"device"`
 	Recipient  string     `json:"recipient"`
@@ -63,12 +65,30 @@ func (value attachmentClaims) GetExpirationTime() (*jwt.NumericDate, error) {
 func (h *hub) registerAttachments(deps *platform.Dependencies) {
 	h.attachmentPolicy = func() (map[string]interface{}, error) { return content.CachedChatPolicy(deps) }
 	deps.LoungeAttachment = h.verifyAttachment
+	deps.LoungeImage = h.verifyImage
 }
 
 func (h *hub) verifyAttachment(token, viewer string) (string, string, string, error) {
+	value, err := h.authorizeAttachment(token, viewer)
+	if err != nil {
+		return "", "", "", err
+	}
+	return value.Subject, value.Device, value.File.ID, nil
+}
+
+func (h *hub) verifyImage(token, viewer string) (platform.LoungeImage, error) {
+	value, err := h.authorizeAttachment(token, viewer)
+	if err != nil || value.File.Kind != "image" || !validAttachment(value.File, value.Recipient) {
+		return platform.LoungeImage{}, errInvalid
+	}
+	return platform.LoungeImage{Owner: value.Subject, Device: value.Device, ID: value.File.ID,
+		Size: value.File.Size, CopyExpires: time.Unix(value.CopyUntil, 0)}, nil
+}
+
+func (h *hub) authorizeAttachment(token, viewer string) (*attachmentClaims, error) {
 	var value attachmentClaims
 	if len(token) > 8192 {
-		return "", "", "", errInvalid
+		return nil, errInvalid
 	}
 	_, err := jwt.ParseWithClaims(token, &value, func(t *jwt.Token) (interface{}, error) {
 		if _, versioned := t.Header["kid"]; !versioned {
@@ -82,26 +102,26 @@ func (h *hub) verifyAttachment(token, viewer string) (string, string, string, er
 		jwt.WithValidMethods([]string{"HS256"}), jwt.WithAudience("lounge-attachment"))
 	if err != nil || value.Subject == "" || value.Device == "" ||
 		(value.Recipient != "" && viewer != value.Recipient && viewer != value.Subject) {
-		return "", "", "", errInvalid
+		return nil, errInvalid
 	}
 	privacy, err := h.readRelationships(viewer)
 	if err != nil {
-		return "", "", "", err
+		return nil, err
 	}
 	for _, blocked := range privacy.Blocked {
 		if blocked.ID == value.Subject {
-			return "", "", "", errInvalid
+			return nil, errInvalid
 		}
 	}
 	for _, blocked := range privacy.BlockedBy {
 		if blocked == value.Subject {
-			return "", "", "", errInvalid
+			return nil, errInvalid
 		}
 	}
 	if err := h.checkAttachmentGeneration(value); err != nil {
-		return "", "", "", err
+		return nil, err
 	}
-	return value.Subject, value.Device, value.File.ID, nil
+	return &value, nil
 }
 
 func (h *hub) checkAttachmentGeneration(value attachmentClaims) error {
@@ -165,6 +185,9 @@ func (h *hub) prepareAttachments(sender *peer, input *incoming) error {
 			Device: file.Device, Recipient: input.To, File: file, Generation: input.Generation,
 			RegisteredClaims: jwt.RegisteredClaims{Subject: sender.user.ID, Audience: []string{"lounge-attachment"},
 				ExpiresAt: jwt.NewNumericDate(time.Now().Add(7 * 24 * time.Hour))},
+		}
+		if h.imageCache && file.Kind == "image" && input.Preview != nil {
+			claims.CopyUntil = time.Now().Add(imageCopyLifetime).Unix()
 		}
 		token, err := h.signAttachment(claims)
 		if err != nil {

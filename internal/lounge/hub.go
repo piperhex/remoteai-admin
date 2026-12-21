@@ -16,6 +16,9 @@ import (
 const maxQueuedBytes = maxWatchedContacts*((maxAvatarBytes+2)/3*4) + 2*maxFrameBytes
 
 type peer struct {
+	imageKey       string
+	groupImageKey  string
+	imagePadding   []string // Owned by the connection's socket reader.
 	conn           *websocket.Conn
 	queue          chan []byte
 	done           chan struct{}
@@ -41,6 +44,7 @@ type peer struct {
 }
 
 type hub struct {
+	imageCache       bool
 	attachmentPolicy func() (map[string]interface{}, error)
 	policies         policyRepository
 	key              []byte
@@ -171,7 +175,7 @@ func (h *hub) broadcast(sender *peer, input incoming) {
 			continue
 		}
 		if authenticated && client.expires.After(time.Now()) && !client.blocks[sender.user.ID] {
-			client.enqueue(frames.forPeer(client))
+			client.enqueue(frames.withPreview(client, sender, input.Preview, true))
 		}
 	}
 }

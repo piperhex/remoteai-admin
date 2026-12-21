@@ -163,6 +163,10 @@ func (s *chatSessions) joinMobile(
 func (s *chatSessions) route(client *peer, message platform.JSON) error {
 	s.mu.Lock()
 	handled, deliver, err := s.hot.prepareRoute(client, message)
+	if !handled && err == nil && message["type"] == "bulk" {
+		handled = true
+		deliver, err = s.prepareImageRelay(client, message)
+	}
 	if !handled && err == nil {
 		err = s.routeLegacy(client, message)
 	}
@@ -181,7 +185,8 @@ func (s *chatSessions) routeLegacy(client *peer, message platform.JSON) error {
 	}
 	session := s.sessions[id]
 	if _, lounge := s.lounge[client]; lounge && session == nil &&
-		(message["type"] == "relay" || message["type"] == "signal") {
+		(message["type"] == "relay" || message["type"] == "signal" ||
+			message["type"] == "attachment-release" || message["type"] == "peer-close") {
 		// A peer departure can race encrypted frames already in flight; keep the other device pairs alive.
 		return nil
 	}
@@ -213,8 +218,10 @@ func (s *chatSessions) routeLegacy(client *peer, message platform.JSON) error {
 		} else {
 			target.send(frame, s.onRelay)
 		}
+	case "attachment-release":
+		return session.releaseImage(client, message)
 	case "peer-close":
-		delete(s.sessions, id)
+		s.removeSession(session)
 		target.send(peerCloseFrame(id, client == session.desktop, message["reason"]), nil)
 	default:
 		return errors.New("invalid chat frame")
@@ -253,7 +260,7 @@ func (s *chatSessions) disconnectLocked(client *peer, revoke bool) {
 		if session.desktop != client && session.mobile != client {
 			continue
 		}
-		delete(s.sessions, id)
+		s.removeSession(session)
 		target := session.desktop
 		if target == client {
 			target = session.mobile
@@ -267,4 +274,5 @@ func (s *chatSessions) prune() {
 	defer s.mu.Unlock()
 	s.hot.prune()
 	s.pruneAssistance()
+	s.pruneImages(time.Now())
 }

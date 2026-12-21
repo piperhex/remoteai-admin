@@ -24,7 +24,7 @@ func (s *chatSessions) findAttachment(client *peer, request platform.JSON, ice [
 	candidates := map[*peer]bool{}
 	for source, info := range s.lounge {
 		if source != client && info.recovery && info.identity.owner == request["owner"] &&
-			!source.closed.Load() && info.identity.expires.After(time.Now()) && s.attachmentCount(source) < maxLoungeDevices {
+			!source.closed.Load() && info.identity.expires.After(time.Now()) && s.attachmentSlot(source) {
 			candidates[source] = true
 		}
 	}

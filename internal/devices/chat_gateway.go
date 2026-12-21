@@ -23,6 +23,7 @@ type chatConnection struct {
 	assistingDeviceID string
 }
 type ChatGateway struct {
+	imageCopies *imageCopyCache
 	bulkMeter   *chattraffic.BulkMeter
 	meter       *chattraffic.Meter
 	service     *Service
@@ -60,6 +61,9 @@ func newChatGateway(service *Service) (*ChatGateway, error) {
 				-1,
 			)}, ice: ice, maintenance: newChatMaintenance(), stun: stun}
 	service.deps.FlushTraffic = traffic.flush
+	if service.deps.Config.LoungeImageCopies() {
+		gateway.imageCopies = newImageCopyCache()
+	}
 	if service.deps.Config.Get("CHAT_BULK_LEASES_ENABLED", "false") == "true" {
 		gateway.bulkMeter = chattraffic.NewBulkMeter(gateway.meter)
 	}
@@ -176,6 +180,9 @@ func (g *ChatGateway) receive(client *peer, state *chatConnection, message platf
 		if state.identity.role == "lounge" && message["type"] == "attachment-available" {
 			return g.sessions.attachmentAvailable(client, message)
 		}
+		if state.identity.role == "lounge" && isImageCopyFrame(message) {
+			return g.handleImageCopy(client, *state.identity, message)
+		}
 		return g.sessions.route(client, message)
 	}
 	identity, err := g.authenticate(message)
@@ -188,6 +195,9 @@ func (g *ChatGateway) receive(client *peer, state *chatConnection, message platf
 	client.binaryRelay.Store(message["binaryRelay"] == true)
 	client.binaryBulk.Store(message["fileBulkV1"] == true && client.binaryRelay.Load())
 	client.fileConnection.Store(message["fileConnectionV1"] == true && client.binaryBulk.Load())
+	if identity.role == "lounge" && !g.service.deps.Config.LoungeImageStreams() {
+		delete(message, "imageStreamV1")
+	}
 	// Serialize handshake snapshots with saved-policy broadcasts so stale reads cannot follow a new policy.
 	g.policyMu.Lock()
 	defer g.policyMu.Unlock()
@@ -290,6 +300,9 @@ func (g *ChatGateway) disconnect(client *peer) {
 	delete(g.connections, client)
 	g.mu.Unlock()
 	client.terminate()
+	if g.imageCopies != nil {
+		g.imageCopies.disconnect(client)
+	}
 	g.sessions.disconnect(client, false)
 }
 

@@ -23,6 +23,7 @@ type chatEndpoint struct {
 	expires time.Time
 }
 type chatSession struct {
+	images          *imageSession
 	id              string
 	owner           string
 	traffic         sessionTraffic

@@ -81,6 +81,9 @@ func (g *ChatGateway) maintenanceTasks() []chatMaintenanceTask {
 func (g *ChatGateway) maintainSessions() {
 	// Keep expired-session removal ahead of its live counters, without any storage wait.
 	g.sessions.prune()
+	if g.imageCopies != nil {
+		g.imageCopies.prune(time.Now())
+	}
 	g.sessions.publishTraffic()
 }
 
