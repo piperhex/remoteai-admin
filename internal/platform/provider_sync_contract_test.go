@@ -57,8 +57,11 @@ func TestProviderSyncContractAcceptsRequestOptions(t *testing.T) {
 	router := providerSyncContractRouter(t)
 	cases := map[string]JSON{
 		"unconfigured": {},
-		"null":         {"requestOptions": nil},
-		"clear":        {"requestOptions": JSON{}},
+		"image references enabled": {"imageUploadEnabled": true,
+			"fieldModifiedAt": JSON{"imageUploadEnabled": "2026-12-23T10:00:00Z"}},
+		"image references disabled": {"imageUploadEnabled": false},
+		"null":                      {"requestOptions": nil},
+		"clear":                     {"requestOptions": JSON{}},
 		"configured": {"requestOptions": JSON{
 			"useFullUrl": true, "headers": JSON{"X-Region": "west"}, "body": JSON{"temperature": 0.2},
 		}},
@@ -89,7 +92,7 @@ func assertProviderSyncOptionsPreserved(t *testing.T, response *httptest.Respons
 	if path == "/sync/providers" {
 		output = output["providers"].([]interface{})[0].(map[string]interface{})
 	}
-	for _, key := range []string{"requestOptions", "fieldModifiedAt"} {
+	for _, key := range []string{"requestOptions", "fieldModifiedAt", "imageUploadEnabled"} {
 		got, gotPresent := output[key]
 		want, wantPresent := input[key]
 		if gotPresent != wantPresent || !reflect.DeepEqual(got, want) {
@@ -106,6 +109,8 @@ func TestProviderSyncContractRejectsInvalidRequestOptions(t *testing.T) {
 	}{
 		{"scalar", "requestOptions", "requestOptions must be an object", true},
 		{"array", "requestOptions", "requestOptions must be an object", []interface{}{}},
+		{"image upload type", "imageUploadEnabled", "imageUploadEnabled must be a boolean", "true"},
+		{"image timestamp", "fieldModifiedAt", "imageUploadEnabled must be a string", JSON{"imageUploadEnabled": true}},
 		{"timestamp type", "fieldModifiedAt", "requestOptions must be a string", JSON{"requestOptions": true}},
 		{"timestamp length", "fieldModifiedAt", "requestOptions must be shorter than or equal to 40 characters",
 			JSON{"requestOptions": strings.Repeat("x", 41)}},

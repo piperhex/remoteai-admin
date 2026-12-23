@@ -17,10 +17,14 @@ var accountFields = []string{
 	"autoSwitchPriority",
 	"autoSwitchThreshold",
 }
+
+const imageUploadField = "imageUploadEnabled"
+
 var providerFields = []string{"kind", "name", "group", "baseUrl", "apiKey", "model", "models", "modelReasoningEfforts",
 	"modelContextWindows", "modelApiFormats", "imageInputModels", "contextWindow", "modelSelectionControlledByCodex",
 	"fastModeEnabled", "apiFormat", "balancePlatform", "balanceQueryUrl", "balanceQueryToken", "walletQueryUrl",
-	"walletQueryToken", "walletUsername", "walletPassword", "requestOptions", "balanceScript", "marketSource"}
+	"walletQueryToken", "walletUsername", "walletPassword", "requestOptions", "balanceScript", "marketSource",
+	imageUploadField}
 
 func accountDTO(row account) object {
 	result := object{
@@ -232,7 +236,7 @@ func mergeProvider(existing *provider, owner string, incoming object) (*provider
 			if (key == "balanceScript" || key == "marketSource") && !has(incoming, key) {
 				continue
 			}
-			if key == "requestOptions" && incoming[key] == nil {
+			if key == imageUploadField || (key == "requestOptions" && incoming[key] == nil) {
 				continue
 			}
 			if newer(incomingVersions[key], oldVersions[key]) {
@@ -240,6 +244,18 @@ func mergeProvider(existing *provider, owner string, incoming object) (*provider
 				oldVersions[key] = incomingVersions[key]
 				changed = true
 			}
+		}
+		// Only the winning address may grant upload permission. A legacy address change must revoke it.
+		if values["baseUrl"] == old["baseUrl"] && values[imageUploadField] != nil &&
+			(old[imageUploadField] == nil || newer(incomingVersions[imageUploadField], oldVersions[imageUploadField])) {
+			old[imageUploadField] = values[imageUploadField]
+			oldVersions[imageUploadField] = incomingVersions[imageUploadField]
+			changed = true
+		} else if existing.BaseURL != old["baseUrl"] && old[imageUploadField] == true {
+			old[imageUploadField] = false
+			oldVersions[imageUploadField] = latest(object{
+				"baseUrl": oldVersions["baseUrl"], imageUploadField: oldVersions[imageUploadField],
+			})
 		}
 		if !changed {
 			return nil, nil

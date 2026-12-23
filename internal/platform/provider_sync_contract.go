@@ -9,7 +9,9 @@ func (contract *Contract) extendProviderSyncContract() {
 		Name:  "requestOptions",
 		Rules: []Rule{{Name: "IsObject"}, {Name: "IsOptional"}},
 	})
-	contract.Schemas["SyncProviderDto"] = provider
+	provider.Fields = append(provider.Fields, Field{
+		Name: "imageUploadEnabled", Rules: []Rule{{Name: "IsBoolean"}, {Name: "IsOptional"}},
+	})
 	for _, name := range []string{"balanceScript", "marketSource"} {
 		provider.Fields = append(provider.Fields, Field{
 			Name: name, Rules: []Rule{{Name: "IsObject"}, {Name: "IsOptional"}},
@@ -26,8 +28,7 @@ func (contract *Contract) extendProviderSyncContract() {
 			{Name: "IsOptional"},
 		},
 	})
-	contract.Schemas["ProviderFieldModifiedAtDto"] = versions
-	for _, name := range []string{"balanceScript", "marketSource"} {
+	for _, name := range []string{"balanceScript", "marketSource", "imageUploadEnabled"} {
 		versions.Fields = append(versions.Fields, Field{
 			Name: name, Rules: []Rule{
 				{Name: "MaxLength", Args: []interface{}{float64(providerFieldTimestampMaxLength)}},

@@ -44,6 +44,7 @@ type provider struct {
 	ModelContextWindows   object   `gorm:"column:modelContextWindows;serializer:json"   json:"modelContextWindows"`
 	ModelAPIFormats       object   `gorm:"column:modelApiFormats;serializer:json"       json:"modelApiFormats"`
 	ImageInputModels      []string `gorm:"column:imageInputModels;serializer:json"      json:"imageInputModels"`
+	ImageUploadEnabled    *bool    `gorm:"column:imageUploadEnabled"                  json:"imageUploadEnabled"`
 	ContextWindow         *int64   `gorm:"column:contextWindow"                         json:"contextWindow"`
 
 	CodexControlsModel bool `gorm:"column:modelSelectionControlledByCodex" json:"modelSelectionControlledByCodex"`

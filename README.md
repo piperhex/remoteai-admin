@@ -25,6 +25,20 @@ For the interface, clone `remoteai-admin-ui` alongside this repository, run `npm
 Open `http://127.0.0.1:1421/admin.html`; its development proxy connects to backend port 8080.
 The UI build writes to its own `dist/`. Set `PUBLIC_DIR` to those built assets when serving them locally.
 
+## Provider image upload preference
+
+For existing databases, apply [the idempotent migration](sql/20261223-provider-image-upload.sql)
+before deploying the updated service. Empty database initialization includes the same nullable column.
+The existing authenticated `/sync/providers` batch and `/sync/providers/:id` single-record contracts
+accept an optional boolean `imageUploadEnabled` and optional timestamp `fieldModifiedAt.imageUploadEnabled`.
+An unset value defaults to off on clients. An explicit `false` revokes permission.
+
+Older clients can omit the field while editing the same service. Changing its address without a new
+grant clears permission. A preference for a different address cannot override the current one.
+When an older server explicitly rejects the field, the desktop client can sync the remaining fields
+and keep this choice locally until upgrade. Image bytes and upstream file identifiers stay out of
+Provider synchronization.
+
 ## Images and deployment
 
 From this repository, with the UI checkout at `../admin-ui`:
