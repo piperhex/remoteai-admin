@@ -146,3 +146,49 @@ func TestQuotaWindowExpiresOnlyAfterLastReadingLeavesRetention(t *testing.T) {
 		t.Fatal("an expired conflict still hid the current estimate", total)
 	}
 }
+
+func TestQuotaSwitchFromDualToWeekly(t *testing.T) {
+	db := usageTestDB(t)
+	owner := usageTestOwner(t, db)
+	s := &service{deps: &platform.Dependencies{DB: db}}
+	base := time.Now().Unix()/60*60 - 600
+	reset := base + 7*86400
+	send := func(points []quotaObservation, minutes ...usageMinute) officialAccountTotal {
+		t.Helper()
+		account := accountUsageReport{AccountID: "official", Quotas: points, Minutes: minutes}
+		report := officialUsageReport{Version: 2, Accounts: []accountUsageReport{account}}
+		if err := s.storeUsageReport(t.Context(), owner, "desktop", report); err != nil {
+			t.Fatal(err)
+		}
+		return readUsageTestSummary(t, s, owner, 0)[0]
+	}
+	old := quotaObservation{Ts: base, Primary: usagePtr(97.0), Secondary: usagePtr(97.0),
+		PrimaryReset: usagePtr(base + 3600), SecondaryReset: usagePtr(reset - 3600)}
+	first := quotaObservation{Ts: base + 60, Primary: usagePtr(100.0), PrimaryReset: &reset}
+	next := quotaObservation{Ts: base + 120, Primary: usagePtr(43.0), PrimaryReset: &reset}
+	cost := usageMinute{Ts: base + 60, Samples: [][3]float64{{30, 100, 57}}}
+	if total := send([]quotaObservation{old, first}, cost); total.Secondary == nil || total.RemainingUSD != nil {
+		t.Fatal("one missing secondary must not change the account's limits")
+	}
+	total := send([]quotaObservation{next})
+	if total.Secondary != nil || total.RemainingUSD == nil || *total.RemainingUSD != 43 {
+		t.Fatalf("the former secondary still blocks the weekly quota: %+v", total)
+	}
+	// Simulate an existing installation that has not reported since the upgrade.
+	err := storeQuotaDecline(db, declineOptions{owner, "official", secondaryQuota},
+		quotaDecline{StartTs: base, EndTs: next.Ts, StartRemaining: old.Secondary})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readUsageTestSummary(t, s, owner, 0)[0]; got.Secondary != nil || got.RemainingUSD == nil {
+		t.Fatal("stored pre-upgrade rows should recover on the first summary")
+	}
+	if got := send(nil, cost); got.Secondary != nil || got.RemainingUSD == nil || *got.RemainingUSD != 43 {
+		t.Fatal("a minute-only retry revived the old limit")
+	}
+	old.Ts, old.Secondary = base+180, usagePtr(50.0)
+	if got := send([]quotaObservation{old}); got.Secondary == nil || got.Secondary.StartTs != old.Ts ||
+		got.Secondary.ConsumedUSD != 0 || got.RemainingUSD != nil {
+		t.Fatal("a returning secondary reused a different window's costs")
+	}
+}

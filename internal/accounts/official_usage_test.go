@@ -110,6 +110,40 @@ func TestHistoricalBaselineCannotSupplyMissingWindow(t *testing.T) {
 	}
 }
 
+func TestQuotaSwitchRequiresConsistentLongPrimaryDecline(t *testing.T) {
+	dual := quotaObservation{Ts: 100, Primary: usagePtr(100.0), Secondary: usagePtr(80.0)}
+	first, next := usagePoint(200, 90), usagePoint(300, 70)
+	week := int64(7 * 86400)
+	first.PrimaryReset, next.PrimaryReset = &week, &week
+	other := next
+	other.Secondary = usagePtr(79.0)
+	for _, tc := range []struct {
+		name   string
+		points []quotaObservation
+	}{
+		{"one reading", []quotaObservation{first}},
+		{"same second", []quotaObservation{first, first}},
+		{"short reset", []quotaObservation{usagePoint(200, 90), usagePoint(300, 70)}},
+		{"unknown reset", []quotaObservation{first, {Ts: 300, Primary: next.Primary}}},
+		{"different resets", []quotaObservation{first, {Ts: 300, Primary: next.Primary, PrimaryReset: usagePtr(week + 1)}}},
+		{"flat", []quotaObservation{first, {Ts: 300, Primary: first.Primary, PrimaryReset: &week}}},
+		{"missing", []quotaObservation{first, {Ts: 250}, next}},
+		{"conflicting secondary", []quotaObservation{first, other, next}},
+		{"conflicting primary", []quotaObservation{first, next, usagePoint(300, 60)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			points := mergeQuotaObservations(append([]quotaObservation{dual}, tc.points...))
+			if got := currentQuotaHistory(points); len(got) != len(points) {
+				t.Fatal("insufficient evidence retired a recent secondary", got)
+			}
+		})
+	}
+	points := mergeQuotaObservations([]quotaObservation{dual, usagePoint(150, 95), first, next})
+	if got := currentQuotaHistory(points); len(got) != 2 || got[0].Ts != first.Ts {
+		t.Fatal("the previous short window leaked into the weekly baseline", got)
+	}
+}
+
 func TestFlatObservationKeepsBaselineAndAccumulatesCost(t *testing.T) {
 	phase := latestQuotaDecline([]quotaObservation{
 		usagePoint(120, 80), usagePoint(180, 60), usagePoint(240, 60),

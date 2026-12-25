@@ -30,8 +30,10 @@ func readCurrentDeclines(tx *gorm.DB, owner, account string, now int64) ([]store
 		query = query.Where("d.account_id=?", account)
 	}
 	var rows []storedQuotaDecline
-	err := query.Find(&rows).Error
-	return rows, err
+	if err := query.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, checkStoredWindowSwitches(tx, owner, rows, cutoff)
 }
 
 func groupQuotaDeclines(phases []storedQuotaDecline) map[string][]storedQuotaDecline {
@@ -142,13 +144,15 @@ func quotaHistoryWithBaseline(points []quotaObservation, window quotaWindow,
 
 func rebuildQuotaDeclines(tx *gorm.DB, options reportAccountOptions, phases []storedQuotaDecline, start int64) error {
 	owner, account := options.Owner, options.Account.AccountID
-	var points []quotaObservation
-	if err := tx.Raw(`SELECT ts, primary_remaining AS "primary", secondary_remaining AS "secondary",
-		primary_reset,secondary_reset FROM official_quota_v2_observations WHERE owner_id=? AND account_id=?
-		AND ts>=? ORDER BY ts`, owner, account, start).Scan(&points).Error; err != nil {
+	history, err := readQuotaHistory(tx, owner, []string{account}, start)
+	if err != nil {
 		return err
 	}
-	points = mergeQuotaObservations(points)
+	points := history[account]
+	if current := currentQuotaHistory(points); len(current) < len(points) {
+		// Never prepend a summarized baseline from the previous set of limits.
+		points, phases = current, nil
+	}
 	if err := tx.Exec(`UPDATE official_quota_v2_declines SET is_current=false
 		WHERE owner_id=? AND account_id=? AND is_current`, owner, account).Error; err != nil {
 		return err
