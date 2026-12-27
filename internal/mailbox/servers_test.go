@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/piperhex/remoteai-admin/internal/platform"
 )
 
 func TestMailServerSettings(t *testing.T) {
@@ -44,12 +46,12 @@ func TestPublicMailAddresses(t *testing.T) {
 	for _, addr := range []string{"127.0.0.1", "192.168.10.2", "169.254.169.254", "::ffff:10.1.2.3", "::1",
 		"fe80::2", "fd01::1", "198.18.1.1", "100.72.1.1", "255.255.255.255", "64:ff9b::7f00:1",
 		"2002:7f00:1::", "2001:db8::1", "2001::100", "240.0.0.1", "0.1.2.3", "ff02::1"} {
-		if publicMailAddress(netip.MustParseAddr(addr)) {
+		if platform.PublicIP(netip.MustParseAddr(addr)) {
 			t.Error("non-public mail address", addr)
 		}
 	}
 	for _, addr := range []string{"8.8.8.8", "2001:4860:4860::8888"} {
-		if !publicMailAddress(netip.MustParseAddr(addr)) {
+		if !platform.PublicIP(netip.MustParseAddr(addr)) {
 			t.Error("public address rejected", addr)
 		}
 	}

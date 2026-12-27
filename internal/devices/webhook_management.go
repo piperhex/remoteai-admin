@@ -54,7 +54,9 @@ func (g *ControlGateway) hookDashboard(c *gin.Context) {
 		return
 	}
 	ready := g.hookConnected(platform.User(c).ID, c.Param("deviceId"))
-	c.JSON(200, gin.H{"hooks": hooks, "messages": messages, "connected": ready})
+	reply := gin.H{"hooks": hooks, "messages": messages, "connected": ready}
+	g.advertiseWebhookBase(reply)
+	c.JSON(200, reply)
 }
 
 func (g *ControlGateway) manageHook(c *gin.Context) {
@@ -141,7 +143,9 @@ func (g *ControlGateway) createHook(c *gin.Context, name string) {
 		hookWriteError(c, err)
 		return
 	}
-	c.JSON(201, gin.H{"id": hook.ID, "key": key})
+	reply := gin.H{"id": hook.ID, "key": key}
+	g.advertiseWebhookBase(reply)
+	c.JSON(201, reply)
 }
 
 func (g *ControlGateway) editHook(c *gin.Context, input hookSettings) {
@@ -155,6 +159,7 @@ func (g *ControlGateway) editHook(c *gin.Context, input hookSettings) {
 		key, hash := issueHookKey()
 		result = db.Update("secret_hash", hash)
 		response["key"] = key
+		g.advertiseWebhookBase(response)
 	default:
 		result = db.Update("enabled", input.Action == "enable")
 	}

@@ -103,3 +103,30 @@ func TestWebhookRateLimitIsPerKey(t *testing.T) {
 		t.Fatal("unexpected throttle scope")
 	}
 }
+
+func TestWebhookPublicBase(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://codex.onepiper.cloud/":              "https://codex.onepiper.cloud",
+		"https://hooks.example.org:8443/relay/v1///": "https://hooks.example.org:8443/relay/v1",
+		"https://8.8.8.8":                            "https://8.8.8.8",
+		"https://[2001:4860:4860::8888]/bridge":      "https://[2001:4860:4860::8888]/bridge",
+	} {
+		if got := publicWebhookBase(raw); got != want {
+			t.Errorf("public base %q = %q, want %q", raw, got, want)
+		}
+	}
+	for _, raw := range []string{
+		"//hooks.example.org", "http://hooks.example.org", "https://localhost", "https://host",
+		"https://127.0.0.1", "https://127.1", "https://10.0.0.2", "https://100.64.0.1",
+		"https://192.168.0.2", "https://[::1]", "https://[fd01::2]", "https://[::ffff:192.168.1.1]",
+		"https://gateway.Local.", "https://proxy.LAN", "https://gateway.internal", "https://host.localhost",
+		"https://[2001:db8::1]", "https://[2002::1]", "https://192.0.2.1", "https://home.arpa", "https://hooks.invalid",
+		"https://user:pass@hooks.example.org", "https://hooks.example.org:0", "https://hooks.example.org:65536",
+		"https://hooks.example.org/?key=secret", "https://hooks.example.org/#fragment", "https://a..example.org",
+		"https://hooks.example.org/a/%2e%2E/b", "https://hooks.example.org/a%2fb", "https://hooks.example.org/%5c",
+	} {
+		if got := publicWebhookBase(raw); got != "" {
+			t.Errorf("accepted private or ambiguous webhook base %q", raw)
+		}
+	}
+}

@@ -4,7 +4,10 @@ package devices
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -91,6 +94,10 @@ func (f *webhookFixture) call(path, key, body string, status int) platform.JSON 
 		method = "GET"
 	}
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Host = "untrusted.example.org"
+	req.Header.Set("Forwarded", "host=untrusted.example.org;proto=https")
+	req.Header.Set("X-Forwarded-Host", "untrusted.example.org")
+	req.Header.Set("X-Forwarded-Proto", "https")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+key)
 	w := httptest.NewRecorder()
@@ -163,6 +170,74 @@ func TestWebhookV1Lifecycle(t *testing.T) {
 	f.settings(f.device, operation("reopen", entry), 200)
 	f.settings(f.device, operation("remove", entry), 200)
 	f.settings(f.device, operation("open", entry), 404)
+}
+
+func TestWebhookV1PublicAddressUsesOnlyOperatorConfig(t *testing.T) {
+	f := setupWebhookFixture(t)
+	const field = "publicBaseUrl"
+	const setting = "WEBHOOK_PUBLIC_BASE_URL"
+	if _, present := f.settings(f.device, "", 200)[field]; present {
+		t.Fatal("a gateway header overrode the original same-service contract")
+	}
+	const publicBase = "https://hooks.example.org:8443/public"
+	config := platform.Config{setting: " " + publicBase + "/ "}
+	f.gateway.service.deps.Config = config
+	f.settings(f.device, `{"action":"create","name":"Dot","publicBaseUrl":"https://untrusted.example.org"}`, 400)
+	issued := f.settings(f.device, `{"action":"create","name":"Dot"}`, 201)
+	id := issued["id"].(string)
+	rotated := f.settings(f.device, `{"action":"rotate","id":"`+id+`"}`, 200)
+	for _, response := range []platform.JSON{issued, rotated, f.settings(f.device, "", 200)} {
+		if response[field] != publicBase {
+			t.Fatal("missing configured external HTTPS base")
+		}
+	}
+	config[setting] = "https://user:secret@private.local"
+	invalid := f.settings(f.device, "", 200)
+	if v, present := invalid[field]; !present || v != nil {
+		t.Fatal("invalid explicit base must not be echoed or fall back to another server")
+	}
+	path := "/api/v1/webhooks/" + id
+	f.call(path, issued["key"].(string), `{"message":"CR"}`, 401)
+	f.call(path, rotated["key"].(string), `{"message":"CR"}`, 200)
+}
+
+func TestWebhookV1HTTPSDeliveryThroughPublicPrefix(t *testing.T) {
+	f := setupWebhookFixture(t)
+	f.gateway.service.deps.Config = platform.Config{"WEBHOOK_PUBLIC_BASE_URL": "https://hooks.example.com/relay/"}
+	issued := f.settings(f.device, `{"action":"create","name":"Dot"}`, 201)
+	address := issued["publicBaseUrl"].(string) + "/api/v1/webhooks/" + issued["id"].(string)
+
+	// Keep hostname verification enabled with httptest's *.example.com certificate.
+	// The external caller and its gateway never leave the loopback interface.
+	gateway := httptest.NewTLSServer(http.StripPrefix("/relay", f.router))
+	t.Cleanup(gateway.Close)
+	client := gateway.Client()
+	transport := client.Transport.(*http.Transport)
+	transport.Proxy = nil
+	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, gateway.Listener.Addr().String())
+	}
+	body := strings.NewReader(`{"action":"message","requestId":"dot-42","message":"CR ready"}`)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, address, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+issued["key"].(string))
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var receipt platform.JSON
+	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&receipt) != nil ||
+		receipt["status"] != "received" || receipt["requestId"] != "dot-42" {
+		t.Fatal("unexpected HTTPS delivery receipt")
+	}
+	entry := f.settings(f.device, `{"action":"open","id":"`+receipt["messageId"].(string)+`"}`, 200)
+	if entry["message"] != "CR ready" || entry["handled"] != false {
+		t.Fatal("delivery did not reach the selected computer's pending inbox")
+	}
 }
 
 func TestWebhookV1ComputerRelay(t *testing.T) {
