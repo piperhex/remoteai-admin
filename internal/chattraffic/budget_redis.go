@@ -33,6 +33,10 @@ return 1`
 const finishBudget = `
 local bytes = tonumber(redis.call('HGET',KEYS[1],ARGV[1]) or '0')
 if bytes == 0 then return 0 end
+if ARGV[2] == '0' then
+  local run = string.match(redis.call('INFO','server'),'run_id:([a-f0-9]+)')
+  if not run or redis.call('HGET',KEYS[1],'server') ~= run then return 0 end
+end
 redis.call('HDEL',KEYS[1],ARGV[1])
 redis.call('HINCRBY',KEYS[1],'pending',-bytes)
 if ARGV[2] == '1' then redis.call('HINCRBY',KEYS[1],'spent',bytes)
@@ -110,5 +114,10 @@ func finishReservation(client *redis.Client, value budget, ticket string, succes
 	if success {
 		flag = 1
 	}
-	return finishScript.Run(ctx, client, []string{budgetKey(value)}, ticket, flag).Err()
+	applied, err := finishScript.Run(ctx, client, []string{budgetKey(value)}, ticket, flag).Int()
+	// Missing or replayed tickets cannot prove that a refund took effect.
+	if err == nil && !success && applied != 1 {
+		return errors.New("relay ticket refund unconfirmed")
+	}
+	return err
 }

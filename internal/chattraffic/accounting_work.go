@@ -2,6 +2,7 @@ package chattraffic
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -23,6 +24,24 @@ func (meter *Meter) reserve(ctx context.Context, owner string, bytes int) (budge
 }
 
 func (meter *Meter) reserveRequest(ctx context.Context, request budgetRequest) reservationResult {
+	first := meter.reserveOnce(ctx, request)
+	if first.err != nil || ctx.Err() != nil || time.Now().Before(first.value.ExpiresAt) {
+		return first
+	}
+	// A confirmed take can expire in transit. No writer has run yet. Only
+	// retry after a confirmed refund and before recovery can charge the ticket.
+	if err := meter.complete(ctx, first.value, first.ticket, false); err != nil {
+		return reservationResult{err: errors.Join(ErrState, err)}
+	}
+	if !time.Now().Before(first.value.ExpiresAt.Add(abandonedWriteGrace)) {
+		return reservationResult{err: ErrState}
+	}
+	// A new ticket goes through normal renewal and quota fencing. Limit this
+	// to one retry. Both writers still check expiry immediately before I/O.
+	return meter.reserveOnce(ctx, request)
+}
+
+func (meter *Meter) reserveOnce(ctx context.Context, request budgetRequest) reservationResult {
 	if err := meter.reservations.lock(ctx); err != nil {
 		return reservationResult{err: err}
 	}

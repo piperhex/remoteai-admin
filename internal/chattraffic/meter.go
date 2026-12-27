@@ -99,6 +99,9 @@ func (meter *Meter) take(ctx context.Context, grant *budgetGrant, bytes int, tic
 }
 
 func (meter *Meter) retire(ctx context.Context, value budget) error {
+	// A seal reply can cross the recovery boundary while a confirmed refund
+	// changes pending. Charge pending only from a read started after grace.
+	sealStarted := time.Now()
 	state, err := sealScript.Run(ctx, meter.redis, []string{budgetKey(value)}).Int64Slice()
 	if err != nil {
 		return err
@@ -107,7 +110,7 @@ func (meter *Meter) retire(ctx context.Context, value budget) error {
 		return ErrState
 	}
 	spent, pending := state[0], state[1]
-	if pending > 0 && time.Now().Before(value.ExpiresAt.Add(abandonedWriteGrace)) {
+	if pending > 0 && sealStarted.Before(value.ExpiresAt.Add(abandonedWriteGrace)) {
 		return nil
 	}
 	if spent < 0 {
