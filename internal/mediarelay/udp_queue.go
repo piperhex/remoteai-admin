@@ -1,7 +1,6 @@
 package mediarelay
 
 import (
-	"log/slog"
 	"sync"
 	"time"
 )
@@ -43,6 +42,7 @@ type udpQueue struct {
 	closed    bool
 	ready     chan struct{}
 	rejected  int64
+	discarded int64
 	peakBytes int
 	maxWait   time.Duration
 }
@@ -140,6 +140,7 @@ func (q *udpQueue) close() {
 	}
 	q.closed = true
 	close(q.ready)
+	q.discarded += int64(len(q.packets))
 	bytes := 0
 	for _, packet := range q.packets {
 		bytes += len(packet.data)
@@ -147,13 +148,4 @@ func (q *udpQueue) close() {
 	q.packets = nil
 	q.bytes -= bytes
 	q.budget.release(bytes)
-}
-
-// One aggregate per direction on shutdown, never an address, account or payload.
-func (q *udpQueue) report(fromClient bool) {
-	q.mu.Lock()
-	wait, rejected, peak := q.maxWait, q.rejected, q.peakBytes
-	q.mu.Unlock()
-	slog.Debug("TURN UDP queue", "from_client", fromClient, "max_wait_ms", wait.Milliseconds(),
-		"rejected_packets", rejected, "peak_bytes", peak)
 }

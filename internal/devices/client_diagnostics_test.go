@@ -34,6 +34,33 @@ func TestClientDiagnosticsSanitizeAndBoundReports(t *testing.T) {
 	}
 }
 
+func TestDesktopVideoSamplesRemainNumericAndSessionBound(t *testing.T) {
+	d, buffer := diagnosticFixture()
+	for _, side := range []string{"sender", "receiver"} {
+		d.clientEvent("authenticated", platform.JSON{
+			"event": "desktop-video", "scope": "desktop", "videoSide": side, "mode": "relay", "videoProtocol": "tls",
+			"videoSample": float64(12), "targetBps": float64(12_000_000), "minTargetBps": float64(1_800_000),
+			"sentBps": float64(530_000), "receivedBps": float64(0), "lossBasisPoints": float64(117),
+			"sourceWidth": float64(3840), "sourceHeight": float64(2160),
+			"renderWidth": float64(2880), "renderHeight": float64(1620),
+			"pendingBytes": float64(-1), "ackLagMs": math.Inf(1), "videoWidth": "private-path",
+			"session": "private-session", "frame": "private-pixels", "address": "private-address",
+		})
+	}
+	text := buffer.String()
+	for _, key := range []string{`"session":"authenticated"`, `"event":"desktop-video"`, `"videoSample":12`,
+		`"sourceWidth":3840`, `"sourceHeight":2160`, `"renderWidth":2880`, `"renderHeight":1620`,
+		`"lossBasisPoints":117`, `"receivedBps":0`, `"videoProtocol":"tls"`, `"minTargetBps":1800000`} {
+		if strings.Count(text, key) != 2 {
+			t.Fatalf("missing %s", key)
+		}
+	}
+	if strings.Contains(text, "private-") || strings.Contains(text, "pendingBytes") || strings.Contains(text, "ackLagMs") ||
+		!strings.Contains(text, `"videoSide":"sender"`) || !strings.Contains(text, `"videoSide":"receiver"`) {
+		t.Fatal("unsafe or unmatched desktop video samples")
+	}
+}
+
 func TestDiagnosticsKeepMeshTCPButDropRetiredTransport(t *testing.T) {
 	d, buffer := diagnosticFixture()
 	d.queued(platform.JSON{"type": "signal", "sessionId": "session", "payload": platform.JSON{"kind": "tcp"}})

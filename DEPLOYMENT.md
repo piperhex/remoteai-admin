@@ -859,6 +859,50 @@ The fixture uses five distinct account IDs, at most three allocations at a time 
 pool / per-user quota 8, avoiding capacity or user-quota interference. Media billing regressions are run in
 `internal/mediarelay`; these tests do not simulate a full remote desktop/video session or production networking.
 
+### Diagnosing a blurry desktop over TURN
+
+Use the same UTC interval for client, relay and host measurements. With connection diagnostics enabled,
+look for `connection diagnostic` entries with `event=desktop-video`. Match the authenticated `session` and
+`videoSample` across `videoSide=sender` and `videoSide=receiver`. The sender reports the current encoder
+target (`targetBps`), the lowest target used by original packets (`minTargetBps`) and successful original
+RTP payload throughput (`sentBps`). The receiver estimates `receivedBps` independently. Windows can differ
+in duration and boundaries, so subtracting these rates does not measure packet loss. A loss value of
+`lossBasisPoints=117` means 1.17%. A quiet desktop can legitimately send very few bytes.
+Older clients, expired feedback, transport support and rate limits can leave fields or whole samples absent.
+
+For text that stays blurry after motion ends, compare the selected display's `sourceWidth` and `sourceHeight`
+with `videoWidth` and `videoHeight` on the sender (encoded) and receiver (decoded). The receiver estimates
+`renderWidth` and `renderHeight` from the full zoomed video rectangle and pixel ratio before clipping.
+An encoded width below the source indicates downscaling. Rendering wider than the decoded frame enlarges
+the available detail. Display identifiers, names, zoom origins and screen contents are excluded.
+
+The Go proxy logs at most one `TURN media interval` per active transport and direction every 10 seconds
+and flushes its remaining counters on shutdown. `from_client=true` is traffic toward coturn. TCP includes
+TLS. `media_bps` measures successfully forwarded metered frames including TURN framing. UDP queue counters
+also cover control packets. These totals describe the proxy, not a single session or the public interface.
+
+For a bounded read-only sample, run the following from this repository on the Linux host of the local
+Docker daemon. Use the running Compose project and the interface carrying public egress. Add
+`--egress-mbps 100` only if 100 Mbps is the provisioned outbound rate, or supply the actual rate.
+
+```sh
+python3 scripts/relay_metrics.py --project "$COMPOSE_PROJECT_NAME" --interface eth0 --interval 10 --count 6
+```
+
+Each JSON line contains interval deltas and the UTC end time. The host interface includes other workloads.
+`host`, `admin-go` and `desktop-turn` read IPv4 and IPv6 UDP counters from their network namespaces.
+Never add namespace totals or add `RcvbufErrors` to `InErrors` because the counters can overlap.
+`unavailable` means the service could not be uniquely read. `reset` means a counter or identity changed.
+Neither represents a zero count. No container restart or persistent collector is required.
+
+- During motion, low `minTargetBps` with low loss and stable `ackLagMs` and `pendingBytes` points to sender
+  adaptation. Check `peakWriteMs`, `peakFrameMs`, `repairRequests` and `repairs` before raising the target.
+- Rising UDP `max_wait_us`, `peak_queue_bytes` or `rejected_packets` warrants examining the proxy.
+  `max_grant_us` measures time to the first write callback. `max_batch_us` includes writes and accounting.
+  The two maxima may come from different batches. Check `failed_batches` and `discarded_on_close` separately.
+- Correlate new `RcvbufErrors`, `SndbufErrors`, interface drops and sustained `tx_bps` near the actual
+  outbound limit with the symptom. Lifetime counts alone cannot locate a session's bottleneck.
+
 ### Antigravity 桌面 OAuth 配置
 
 将 Kong 公开路由加入 `/antigravity/oauth-client`，并保留请求路径。

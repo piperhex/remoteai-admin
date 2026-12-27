@@ -92,7 +92,10 @@ func (p *Proxy) forwardFrames(c *connection, frames [][]byte, fromClient bool, w
 			}
 			count++
 		}
-		if err := p.sendMedia(c.ctx, owner, frames[:count], write); err != nil {
+		batch := measuredBatch{flow: p.metrics.flow(c.upload != nil, fromClient), write: write, started: time.Now()}
+		err = p.sendMedia(c.ctx, owner, frames[:count], batch.send)
+		p.metrics.record(&batch, err)
+		if err != nil {
 			return err
 		}
 		frames = frames[count:]

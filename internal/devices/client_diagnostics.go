@@ -16,10 +16,11 @@ const maxDiagnosticInteger = 1<<53 - 1
 var clientDiagnosticEvents = strings.Fields(`mode relay-timeout peer-created peer-create-failed peer-state peer-retry
 peer-offer-failed peer-signal-failed channel-closed link-failed path-state path-selected candidate-rejected
 ice-state ice-gathering ice-candidate ice-error ice-summary sdp-state desktop-start desktop-stage
-desktop-failed desktop-closed native-state native-punch diagnostic-throttled`)
+desktop-failed desktop-closed native-state native-punch diagnostic-throttled desktop-video`)
 
 var clientDiagnosticEnums = map[string]string{
 	"scope": "chat desktop", "transport": "rtc mesh",
+	"videoSide": "sender receiver", "videoProtocol": "udp tcp tls",
 	"state": "new checking connecting connected completed disconnected failed closed",
 	"mode":  "connecting direct relay offline",
 	"stage": "starting ready failed gathering complete offer answer engine-start engine-failed " +
@@ -49,7 +50,9 @@ remoteCandidates candidatePairs failedPairs succeededPairs requestsSent requests
 bytesSent bytesReceived rejectedCandidates connectedPeers routeCount udpNatType tcpNatType
 suppressed stunServers turnServers displayCount diagnosticVersion peerUdpNatType durationMs sockets predictedPorts
 probesSent probesReceived matchedProbes rejectedProbes probeSendErrors probeReceiveErrors
-handshakeAttempts handshakeFailures`)
+handshakeAttempts handshakeFailures videoSample targetBps minTargetBps sentBps receivedBps capacityBps
+videoWidth videoHeight sentFps receivedFps lossBasisPoints videoPackets repairRequests repairs peakWriteMs
+peakFrameMs ackLagMs pendingBytes decodeMs sourceWidth sourceHeight renderWidth renderHeight`)
 
 var clientDiagnosticBooleans = strings.Fields(
 	"directHealthy relayHealthy ipv6 remoteKnown direct desktopEnabled nativeOnly")

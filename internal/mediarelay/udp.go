@@ -61,7 +61,6 @@ func (p *Proxy) forwardUDP(key string, c *connection, address net.Addr) {
 	if address != nil {
 		queue = c.download
 	}
-	defer queue.report(address == nil)
 	for {
 		packet := queue.pop(c.ctx.Done())
 		if packet == nil {

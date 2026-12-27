@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"log/slog"
 	"net"
 	"sync"
 	"time"
@@ -36,6 +37,7 @@ type Proxy struct {
 	cancel        context.CancelFunc
 	certificates  *certificates
 	udpBudget     udpBudget
+	metrics       relayMetrics
 }
 
 type connection struct {
@@ -79,7 +81,9 @@ func start(config Config, single Transmit, batch TransmitBatch) (*Proxy, error) 
 		p.Close()
 		return nil, err
 	}
-	p.workers.Add(2)
+	p.metrics.started = time.Now()
+	p.workers.Add(3)
+	go p.monitor()
 	go p.readUDP()
 	go p.accept(p.tcp)
 	if p.tls != nil {
@@ -136,6 +140,8 @@ func (p *Proxy) remove(key string, c *connection) {
 		if c.upload != nil {
 			c.upload.close()
 			c.download.close()
+			p.metrics.collect(c.upload, true)
+			p.metrics.collect(c.download, false)
 		}
 		// Closing an already failed socket is intentional during cleanup.
 		_ = c.backend.Close()
@@ -178,4 +184,5 @@ func (p *Proxy) Close() {
 		p.remove(key, c)
 	}
 	p.workers.Wait()
+	p.metrics.flush(time.Now(), slog.Default())
 }
