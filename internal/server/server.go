@@ -33,7 +33,8 @@ func New(deps *platform.Dependencies) (*gin.Engine, *devices.Runtime, error) {
 		return nil, nil, err
 	}
 	router.Use(transportHeaders(), recovery(), guard.Ingress(),
-		platform.RequestBodyParser("/api/mailbox/accounts/:id/send", telemetryguard.DiscoveryClicks,
+		platform.RequestBodyParser("/api/mailbox/accounts/:id/send", devices.HookPath, devices.HookSettingsPath,
+			telemetryguard.DiscoveryClicks,
 			telemetryguard.GuestDiscoveryClicks), cors())
 	contract, err := platform.LoadContract()
 	if err != nil {

@@ -18,6 +18,7 @@ type controlSession struct {
 	owner, device, kind string
 	expires             time.Time
 	accountAuthSync     bool
+	webhooks            bool
 }
 type pendingCommand struct {
 	peer     *peer
@@ -32,6 +33,7 @@ type commandTarget struct {
 	owner, id   string
 	interactive bool
 	readOnly    bool
+	webhooks    bool
 }
 
 var errInteractiveHostRequired = errors.New("interactive desktop host required")
@@ -51,6 +53,7 @@ type ControlGateway struct {
 	accountUsage         map[string]pendingAccountUsage
 	updatePeers          *updatePeerTracker
 	updateCluster        *updatePeerCluster
+	webhookLimits        webhookLimits
 }
 
 func newControlGateway(service *Service) *ControlGateway {
@@ -223,7 +226,7 @@ func (g *ControlGateway) authenticateDevice(client *peer, message platform.JSON,
 		return nil
 	}
 	g.sessions[client] = controlSession{owner: owner, device: id, kind: "device",
-		accountAuthSync: hasAccountAuthSync(message)}
+		accountAuthSync: hasAccountAuthSync(message), webhooks: acceptsWebhooks(client, message)}
 	g.sockets[owner+":"+id] = client
 	g.mu.Unlock()
 	if client.serviceHost.Load() {
@@ -290,6 +293,10 @@ func (g *ControlGateway) requestCommand(ctx context.Context, target commandTarge
 	commandID := uuid.NewString()
 	g.mu.Lock()
 	client := g.sockets[target.owner+":"+target.id]
+	if target.webhooks && !g.sessions[client].webhooks {
+		g.mu.Unlock()
+		return nil, errInteractiveHostRequired
+	}
 	if target.interactive && (client == nil || client.closed.Load() || client.serviceHost.Load()) {
 		g.mu.Unlock()
 		return nil, errInteractiveHostRequired

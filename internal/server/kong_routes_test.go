@@ -106,6 +106,7 @@ func TestKongRouteAuthenticationBoundaries(t *testing.T) {
 		"/api/v1/workbooks", "/api/v1/workbooks/0b052752-d4e1-446d-a67b-09a382acb4ac",
 		"/api/v1/mind-maps/tree", "/api/v1/boards/tree", "/api/v1/workbooks/tree",
 		"/api/v1/discovery/clicks", "/api/v1/admin/dashboard/discovery-clicks", "/admin/api/dashboard/overview",
+		"/api/v1/devices/00000000-0000-4000-8000-000000000000/webhooks",
 		"/api/v1/notes", "/api/v1/notes/tree", "/api/v1/notes/0b052752-d4e1-446d-a67b-09a382acb4ac",
 		"/api/mailbox/providers", "/api/mailbox/unread", "/api/mailbox/settings", "/api/mailbox/notifications",
 		"/api/mailbox/recipients/search", "/api/mailbox/accounts", "/api/mailbox/accounts/example/folders",
@@ -137,6 +138,7 @@ func TestKongRouteAuthenticationBoundaries(t *testing.T) {
 		"/native-update-packages/assets/652496019",
 		"/admin-assets/app.js", "/browser-agents", "/browser-home/current", "/browser-home/packages/example",
 		"/api/v1/discovery/guest-clicks", "/telemetry/installations",
+		"/api/v1/webhooks/00000000-0000-4000-8000-000000000000",
 		"/browser-home/site/example/index.html", "/browser-extensions", "/browser-extensions/example/archive",
 		"/shared-files/example", "/api/mailbox/oauth/callback"} {
 		service, route := matchKongRoute(services, path)

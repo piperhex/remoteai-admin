@@ -39,6 +39,7 @@ services:
           - /update-sharing/settings
           - /telemetry
           - /api/v1/discovery/guest-clicks
+          - /api/v1/webhooks
           - /device-switch
           - /device-chat
           # A scoped ticket is sent inside the first WebSocket frame, never in the URL.
@@ -60,6 +61,7 @@ services:
           - /api/v1/boards
           - /api/v1/workbooks
           - /api/v1/discovery/clicks
+          - /api/v1/devices
           - /api/v1/admin/dashboard/discovery-clicks
           - /api/mailbox
           - /browser-profiles
