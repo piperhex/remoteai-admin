@@ -143,6 +143,7 @@ func (s *service) registerProviders(r *gin.RouterGroup) {
 
 func requestOptions(c *gin.Context) writeOptions {
 	return writeOptions{
+		trace:              platform.SyncRequest(c.Request.Context()),
 		Owner:              platform.User(c).ID,
 		Device:             c.GetHeader("x-device-id"),
 		Editable:           permission(c, metadataPermission),

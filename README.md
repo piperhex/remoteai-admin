@@ -65,6 +65,20 @@ is not a production migration. Existing server deployment directories should rem
 - `sql/`: explicit upgrades for existing installations; empty databases bootstrap from embedded migrations.
 - [Discover card clicks](docs/discovery-clicks.md) documents the dashboard counters, API and upgrade order.
 
+## Sync and relay diagnostics
+
+For `/sync/` routes, `sync request canceled` and `sync request deadline exceeded` record the route
+template and the stage where the interruption was first observed. `elapsed_ms` measures time since
+ingress and `stage_ms` measures time in that stage. `scope=request` means the HTTP request context
+had ended. `scope=operation` means an internal operation stopped while the HTTP context was still live.
+The status describes the server response. It cannot confirm that the caller received it.
+For account uploads, `account_transaction=committed` confirms that the account transaction finished.
+`unconfirmed` means the transaction returned an error. The field is absent if no transaction ran.
+
+If a relay ticket expires before the first write, the meter can request one replacement after Redis
+confirms the refund within the recovery grace period. The replacement must pass the usual grant,
+expiry and quota checks. The meter never retries a network write or an ambiguous reservation.
+
 ## Verification
 
 ```sh

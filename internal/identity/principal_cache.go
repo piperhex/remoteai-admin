@@ -18,6 +18,8 @@ func (s *service) currentPrincipal(ctx context.Context, id string) (*platform.Pr
 		RoleName        *string
 		Revision        string
 	}
+	trace := platform.SyncRequest(ctx)
+	trace.Stage("auth_user")
 	db := s.deps.DB.WithContext(ctx)
 	result := db.Raw(`SELECT u.id,u.email,u.role,r.name AS role_name,COALESCE(r.xmin::text,'') AS revision
  FROM users u LEFT JOIN rbac_roles r ON r.code=u.role WHERE u.id=? AND NOT u.disabled`, id).Scan(&row)
@@ -30,6 +32,7 @@ func (s *service) currentPrincipal(ctx context.Context, id string) (*platform.Pr
 	if row.RoleName == nil {
 		return nil, platform.NewError(401, "User role is no longer available")
 	}
+	trace.Stage("auth_permissions")
 	permissions, err := readcache.Load(ctx, readcache.Options{Client: s.deps.Redis,
 		Key: "client-read:v1:role:" + row.Role + ":" + row.Revision, Lifetime: time.Minute},
 		func(ctx context.Context) ([]string, error) {

@@ -64,6 +64,16 @@ func User(c *gin.Context) *Principal {
 	return user
 }
 
+func (d *Dependencies) authenticateRequest(c *gin.Context) (*Principal, error) {
+	trace := SyncRequest(c.Request.Context())
+	trace.Stage("authentication")
+	user, err := d.Authenticate(c)
+	if err == nil {
+		trace.Stage("handler")
+	}
+	return user, err
+}
+
 func (d *Dependencies) RequireAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if User(c) != nil {
@@ -74,7 +84,7 @@ func (d *Dependencies) RequireAuth() gin.HandlerFunc {
 			Fail(c, 401, "Unauthorized")
 			return
 		}
-		user, err := d.Authenticate(c)
+		user, err := d.authenticateRequest(c)
 		if err != nil {
 			Respond(c, nil, err)
 			return
@@ -103,7 +113,7 @@ func (d *Dependencies) permissionGuard(codes []string, anyOf bool) gin.HandlerFu
 				Fail(c, 401, "Unauthorized")
 				return
 			}
-			user, err := d.Authenticate(c)
+			user, err := d.authenticateRequest(c)
 			if err != nil {
 				Respond(c, nil, err)
 				return
@@ -173,7 +183,7 @@ func Respond(c *gin.Context, value interface{}, err error) {
 			Fail(c, public.Status, public.Message)
 			return
 		}
-		if !IsLoungeRequest(c) {
+		if !IsLoungeRequest(c) && !SyncRequest(c.Request.Context()).capture(err) {
 			slog.Error("request failed", "method", c.Request.Method, "path", c.FullPath(), "error", err)
 		}
 		c.AbortWithStatusJSON(500, gin.H{"statusCode": 500, "message": "Internal server error"})
@@ -183,5 +193,6 @@ func Respond(c *gin.Context, value interface{}, err error) {
 	if c.Request.Method == http.MethodPost {
 		status = http.StatusCreated
 	}
+	SyncRequest(c.Request.Context()).Stage("response")
 	WriteJSON(c, status, value)
 }

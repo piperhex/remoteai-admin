@@ -13,6 +13,7 @@ func (s *service) upsertAccounts(options writeOptions, incoming []object) (inter
 		}
 	}
 	// Bindings and metadata permissions are always checked against current database state.
+	options.trace.Stage("account_bindings")
 	bound, err := s.boundAccounts(options.Owner)
 	if err != nil {
 		return nil, err
@@ -33,22 +34,27 @@ func (s *service) upsertAccounts(options writeOptions, incoming []object) (inter
 	}
 	changed := false
 	var authChanged []string
+	options.trace.Stage("account_write")
 	err = s.deps.DB.Transaction(func(tx *gorm.DB) error {
 		var e error
 		changed, authChanged, e = saveAccountBatch(tx, options.Owner, incoming, byID)
 		return e
 	})
+	options.trace.AccountTransaction(err == nil)
 	if err != nil {
 		return nil, err
 	}
 	if changed {
+		options.trace.Stage("cache_invalidation")
 		if err = s.invalidate(options.Owner, false); err != nil {
 			return nil, err
 		}
 	}
 	if len(authChanged) > 0 && s.deps.AccountAuthChanged != nil {
+		options.trace.Stage("account_notification")
 		s.deps.AccountAuthChanged(options.Owner, authChanged)
 	}
+	options.trace.Stage("sync_device")
 	return object{"count": len(incoming)}, s.updateSyncDevice(options, incoming)
 }
 

@@ -78,12 +78,15 @@ func (contract *Contract) Middleware(deps *Dependencies) gin.HandlerFunc {
 		if !authorizeContract(c, deps, route) {
 			return
 		}
+		trace := SyncRequest(c.Request.Context())
+		trace.Stage("validation")
 		if !contract.validateRequest(c, route) {
 			return
 		}
 		for name, value := range route.Headers {
 			c.Header(name, value)
 		}
+		trace.Stage("handler")
 		c.Next()
 	}
 }
@@ -96,7 +99,7 @@ func authorizeContract(c *gin.Context, deps *Dependencies, route Route) bool {
 		Fail(c, 401, "Unauthorized")
 		return false
 	}
-	user, err := deps.Authenticate(c)
+	user, err := deps.authenticateRequest(c)
 	if err != nil {
 		Respond(c, nil, err)
 		return false

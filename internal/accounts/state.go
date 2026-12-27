@@ -209,6 +209,7 @@ func (s *service) details(owner, id string) (interface{}, error) {
 }
 
 type writeOptions struct {
+	trace                    *platform.SyncTrace
 	Owner, Device            string
 	Editable, RejectMetadata bool
 	RefreshCredentials       bool
