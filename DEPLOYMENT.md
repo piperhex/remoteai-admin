@@ -899,7 +899,10 @@ Neither represents a zero count. No container restart or persistent collector is
   adaptation. Check `peakWriteMs`, `peakFrameMs`, `repairRequests` and `repairs` before raising the target.
 - Rising UDP `max_wait_us`, `peak_queue_bytes` or `rejected_packets` warrants examining the proxy.
   `max_grant_us` measures time to the first write callback. `max_batch_us` includes writes and accounting.
-  The two maxima may come from different batches. Check `failed_batches` and `discarded_on_close` separately.
+  The two maxima may come from different batches. Within `failed_batches`, `closing_batches` counts errors
+  observed after the connection was canceled and `write_failed_batches` counts write callback failures while
+  still active. The remainder failed outside a write callback. Check these against disconnect times and
+  `discarded_on_close` before attributing failures to server load.
 - Correlate new `RcvbufErrors`, `SndbufErrors`, interface drops and sustained `tx_bps` near the actual
   outbound limit with the symptom. Lifetime counts alone cannot locate a session's bottleneck.
 

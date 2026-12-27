@@ -1,6 +1,7 @@
 package mediarelay
 
 import (
+	"context"
 	"log/slog"
 	"sync"
 	"time"
@@ -12,6 +13,7 @@ const metricsInterval = 10 * time.Second
 
 type flowTotals struct {
 	bytes, packets, failedBatches        uint64
+	closingBatches, writeFailures        uint64
 	peakQueue                            int
 	rejected, discarded                  int64
 	maxQueueWait, maxGrantWait, maxBatch time.Duration
@@ -59,6 +61,7 @@ type measuredBatch struct {
 	started        time.Time
 	grant          time.Duration
 	bytes, packets uint64
+	writeFailed    bool
 }
 
 // Account only successful writes, including a partially forwarded batch. The
@@ -68,6 +71,7 @@ func (b *measuredBatch) send(frame []byte) error {
 		b.grant = time.Since(b.started)
 	}
 	if err := b.write(frame); err != nil {
+		b.writeFailed = true
 		return err
 	}
 	b.bytes += uint64(len(frame))
@@ -75,8 +79,11 @@ func (b *measuredBatch) send(frame []byte) error {
 	return nil
 }
 
-func (m *relayMetrics) record(b *measuredBatch, err error) {
+func (m *relayMetrics) record(ctx context.Context, b *measuredBatch, err error) {
 	elapsed := time.Since(b.started)
+	// The opposite direction may have observed EOF and canceled a pending
+	// write. Check the connection lifetime before waiting for the metrics lock.
+	closing := err != nil && ctx.Err() != nil
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	b.flow.bytes += b.bytes
@@ -85,6 +92,11 @@ func (m *relayMetrics) record(b *measuredBatch, err error) {
 	b.flow.maxBatch = max(b.flow.maxBatch, elapsed)
 	if err != nil {
 		b.flow.failedBatches++
+		if closing {
+			b.flow.closingBatches++
+		} else if b.writeFailed {
+			b.flow.writeFailures++
+		}
 	}
 }
 
@@ -138,7 +150,8 @@ func (f flowTotals) log(logger *slog.Logger, transport string, fromClient bool, 
 		"transport", transport, "from_client", fromClient, "interval_ms", elapsed.Milliseconds(),
 		"media_bytes", f.bytes, "media_packets", f.packets,
 		"media_bps", uint64(float64(f.bytes)*8/elapsed.Seconds()),
-		"failed_batches", f.failedBatches, "max_grant_us", f.maxGrantWait.Microseconds(),
+		"failed_batches", f.failedBatches, "closing_batches", f.closingBatches,
+		"write_failed_batches", f.writeFailures, "max_grant_us", f.maxGrantWait.Microseconds(),
 		"max_batch_us", f.maxBatch.Microseconds(), "peak_queue_bytes", f.peakQueue,
 		"max_wait_us", f.maxQueueWait.Microseconds(), "rejected_packets", f.rejected,
 		"discarded_on_close", f.discarded)

@@ -75,7 +75,7 @@ func TestMediaIntervalCountsPartialWritesAndNeverBillsControl(t *testing.T) {
 	}
 	stats := p.metrics.tcp[1]
 	if stats.packets != 1 || stats.bytes != uint64(len(frame)) || stats.failedBatches != 1 ||
-		stats.maxBatch < stats.maxGrantWait {
+		stats.writeFailures != 1 || stats.closingBatches != 0 || stats.maxBatch < stats.maxGrantWait {
 		t.Fatalf("bad partial write %+v", stats)
 	}
 	var output bytes.Buffer
@@ -83,8 +83,24 @@ func TestMediaIntervalCountsPartialWritesAndNeverBillsControl(t *testing.T) {
 	text := output.String()
 	if strings.Count(text, "TURN media interval") != 1 || strings.Contains(text, "private-") ||
 		strings.Contains(text, testOwner) || !strings.Contains(text, `"from_client":false`) ||
-		!strings.Contains(text, `"transport":"tcp"`) {
+		!strings.Contains(text, `"transport":"tcp"`) || !strings.Contains(text, `"write_failed_batches":1`) {
 		t.Fatalf("unsafe report %s", text)
+	}
+}
+
+func TestFailedMediaBatchSeparatesTeardownFromLiveFailures(t *testing.T) {
+	var m relayMetrics
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	b := measuredBatch{flow: m.flow(false, false), started: time.Now()}
+	m.record(ctx, &b, context.DeadlineExceeded)
+	cancel()
+	b.writeFailed = true
+	m.record(ctx, &b, context.Canceled)
+	m.record(ctx, &b, nil)
+	stats := m.tcp[1]
+	if stats.failedBatches != 2 || stats.closingBatches != 1 || stats.writeFailures != 0 {
+		t.Fatalf("canceled connection contaminated live failures: %+v", stats)
 	}
 }
 
