@@ -3,10 +3,16 @@
 package devices
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/piperhex/remoteai-admin/internal/platform"
 )
 
 func TestWebhookAccountForwardToSelectedComputerAndProject(t *testing.T) {
@@ -23,7 +29,8 @@ func TestWebhookAccountForwardToSelectedComputerAndProject(t *testing.T) {
 	if list["deviceId"] != f.second || list["cwd"] != "/other" || len(list["conversations"].([]any)) != 1 {
 		t.Fatal("missing conversation scope")
 	}
-	if cmd := <-two; cmd.Action != "conversation.list" || cmd.Cwd != "/other" || cmd.Search != "Review" || cmd.Cursor != "next" {
+	if cmd := <-two; cmd.Action != "conversation.list" || cmd.Cwd != "/other" ||
+		cmd.Search != "Review" || cmd.Cursor != "next" {
 		t.Fatal("lost project, search or pagination")
 	}
 	create := `{"action":"forwardTo",` + target + `,"message":"edited"}`
@@ -42,7 +49,8 @@ func TestWebhookAccountForwardToSelectedComputerAndProject(t *testing.T) {
 	}
 	for _, entry := range []map[string]any{snapshot["messages"].([]any)[0].(map[string]any),
 		f.account(`{"action":"open","id":"`+id+`"}`, 200)} {
-		if entry["deviceId"] != f.second || entry["threadId"] != "thread" || entry["handled"] != true || entry["message"] != "incoming" {
+		if entry["deviceId"] != f.second || entry["threadId"] != "thread" ||
+			entry["handled"] != true || entry["message"] != "incoming" {
 			t.Fatal("opening the receipt would navigate to the wrong computer", entry)
 		}
 	}
@@ -90,7 +98,8 @@ func TestWebhookForwardScopeOnlyForOwner(t *testing.T) {
 	_, path, key := f.unbound()
 	id := f.call(path, key, `{"deviceId":"`+f.device+`","message":"new"}`, 200)["messageId"].(string)
 	other := uuid.NewString()
-	if err := f.db.Exec(`INSERT INTO users(id,email,"passwordHash") VALUES(?,?,?)`, other, other+"@example.test", "fake").Error; err != nil {
+	insert := `INSERT INTO users(id,email,"passwordHash") VALUES(?,?,?)`
+	if err := f.db.Exec(insert, other, other+"@example.test", "fake").Error; err != nil {
 		t.Fatal(err)
 	}
 	foreign := f.insertComputer(other, "windows")
@@ -122,7 +131,8 @@ func TestWebhookForwardLocksOnlyUncertainOrActiveRequests(t *testing.T) {
 	_, path, key := f.unbound()
 	id := f.call(path, key, `{"deviceId":"`+f.device+`","message":"review"}`, 200)["messageId"].(string)
 	forward := func(device, thread string) string {
-		return `{"action":"forwardTo","id":"` + id + `","deviceId":"` + device + `","cwd":"/repo","threadId":"` + thread + `","message":"checked"}`
+		return `{"action":"forwardTo","id":"` + id + `","deviceId":"` + device +
+			`","cwd":"/repo","threadId":"` + thread + `","message":"checked"}`
 	}
 	open := `{"action":"open","id":"` + id + `"}`
 	f.account(forward(f.device, "thread"), 503)
@@ -135,7 +145,8 @@ func TestWebhookForwardLocksOnlyUncertainOrActiveRequests(t *testing.T) {
 	if f.account(open, 200)["forwardDeviceId"] != nil {
 		t.Fatal("definite rejection locked the computer")
 	}
-	if err := f.db.Exec(`UPDATE webhook_messages SET forward_device_id = ?, forward_started_at = now() WHERE id = ?`, f.second, id).Error; err != nil {
+	reserve := `UPDATE webhook_messages SET forward_device_id = ?, forward_started_at = now() WHERE id = ?`
+	if err := f.db.Exec(reserve, f.second, id).Error; err != nil {
 		t.Fatal(err)
 	}
 	f.account(forward(f.device, "thread"), 409)
@@ -143,17 +154,94 @@ func TestWebhookForwardLocksOnlyUncertainOrActiveRequests(t *testing.T) {
 	if len(one) != 0 || len(two) != 0 {
 		t.Fatal("in-flight request was repeated")
 	}
-	if err := f.db.Exec(`UPDATE webhook_messages SET forward_started_at = now() - interval '2 minutes' WHERE id = ?`, id).Error; err != nil {
+	expire := `UPDATE webhook_messages SET forward_started_at = now() - interval '2 minutes' WHERE id = ?`
+	if err := f.db.Exec(expire, id).Error; err != nil {
 		t.Fatal(err)
 	}
 	if f.account(forward(f.second, "mismatched-receipt"), 409)["error"] != "unknown_outcome" {
 		t.Fatal("untrusted acknowledgement accepted")
 	}
 	assertHookCall(t, two, "conversation.append", "/repo")
-	if row := f.account(open, 200); row["forwardDeviceId"] != f.second || row["handled"] != false || row["threadId"] != nil {
+	row := f.account(open, 200)
+	if row["forwardDeviceId"] != f.second || row["handled"] != false || row["threadId"] != nil {
 		t.Fatal("missing acknowledgement lost its execution target")
 	}
 	f.account(forward(f.device, "thread"), 409)
 	f.account(forward(f.second, "thread"), 200)
 	assertHookCall(t, two, "conversation.append", "/repo")
+}
+
+func TestWebhookForwardConcurrentClientsAndUnrecognizedReply(t *testing.T) {
+	f := setupWebhookFixture(t)
+	_, path, key := f.unbound()
+	id := f.call(path, key, `{"deviceId":"`+f.device+`","message":"incoming"}`, 200)["messageId"].(string)
+	one := f.relay(f.computer(f.owner, f.device))
+	two := f.computer(f.owner, f.second)
+	forward := `{"action":"forwardTo","id":"` + id + `","deviceId":"` + f.second + `","cwd":"","message":"go"}`
+	other := strings.Replace(forward, f.second, f.device, 1)
+	req := httptest.NewRequest(http.MethodPost, AccountHooksPath, strings.NewReader(forward))
+	req.Header.Set("Authorization", "Bearer account")
+	req.Header.Set("Content-Type", "application/json")
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		f.router.ServeHTTP(w, req)
+		done <- w
+	}()
+	var cmd struct{ Type, CommandID string }
+	select {
+	case frame := <-two.queue:
+		if json.Unmarshal(frame.bytes, &cmd) != nil || cmd.Type != "webhook-call" {
+			t.Fatal("expected the first client to reach the selected PC")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no command")
+	}
+	f.account(other, 409)
+	f.account(forward, 409)
+	err := f.gateway.receive(two, platform.JSON{"type": "switch-result", "commandId": cmd.CommandID,
+		"success": true, "data": map[string]any{"error": "unrecognized_reply"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := <-done
+	var answer platform.JSON
+	if w.Code != 409 || json.Unmarshal(w.Body.Bytes(), &answer) != nil || answer["error"] != "unknown_outcome" {
+		t.Fatal("an unrecognized reply must never be treated as a definite rejection", w.Code)
+	}
+	f.account(other, 409)
+	if len(one) != 0 {
+		t.Fatal("a second PC received the same inbox message")
+	}
+}
+
+func TestWebhookForwardUpgradePreservesExistingReceipts(t *testing.T) {
+	f := setupWebhookFixture(t)
+	hook := f.settings(f.device, `{"action":"create","name":"Dot"}`, 201)
+	path := "/api/v1/webhooks/" + hook["id"].(string)
+	key := hook["key"].(string)
+	const body = `{"requestId":"existing","message":"review"}`
+	id := f.call(path, key, body, 200)["messageId"].(string)
+	// Old confirmed messages have no forwarding metadata.
+	mark := `UPDATE webhook_messages SET thread_id = 'existing', handled = true WHERE id = ?`
+	if err := f.db.Exec(mark, id).Error; err != nil {
+		t.Fatal(err)
+	}
+	sql, err := os.ReadFile("../../sql/20261228-webhook-forwarding.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := f.db.Exec(string(sql)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	entry := f.settings(f.device, `{"action":"open","id":"`+id+`"}`, 200)
+	if entry["deviceId"] != f.device || entry["threadId"] != "existing" || entry["forwardDeviceId"] != nil {
+		t.Fatal("legacy receipt changed", entry)
+	}
+	if f.call(path, key, body, 200)["messageId"] != id {
+		t.Fatal("legacy request deduplication changed")
+	}
+	f.account(`{"action":"forwardTo","id":"`+id+`","deviceId":"`+f.second+`","cwd":"","message":"new"}`, 409)
 }

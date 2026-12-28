@@ -17,7 +17,6 @@ func (entry *inboxEntry) presentDestination() {
 }
 
 func (g *ControlGateway) forwardHook(c *gin.Context, entry inboxEntry, input hookSettings) {
-	device := entry.DeviceID
 	call := hookCall{Action: "conversation.create", RequestID: "inbox-" + entry.ID,
 		Message: input.Message, Cwd: input.project(), Title: entry.Title}
 	if input.ThreadID != "" {
@@ -28,23 +27,29 @@ func (g *ControlGateway) forwardHook(c *gin.Context, entry inboxEntry, input hoo
 		return
 	}
 	if input.Action == "forwardTo" {
-		device = input.DeviceID
-		if !g.checkHookDevice(c, device) {
+		if !g.checkHookDevice(c, input.DeviceID) {
 			return
 		}
-	} else if call.Cwd == "" {
+	} else {
+		input.DeviceID = entry.DeviceID
+	}
+	if input.Action == "forward" && call.Cwd == "" {
 		cwd, ok := g.entryProject(c, entry)
 		if !ok {
 			return
 		}
 		call.Cwd = cwd
 	}
-	if entry.ForwardDeviceID != nil && *entry.ForwardDeviceID != device ||
+	if entry.ForwardDeviceID != nil && *entry.ForwardDeviceID != input.DeviceID ||
 		entry.ThreadID != nil && input.Action == "forwardTo" {
 		hookFailure(c, 409, "request_conflict")
 		return
 	}
-	target := commandTarget{owner: entry.OwnerID, id: device}
+	g.sendForward(c, entry, input, call)
+}
+
+func (g *ControlGateway) sendForward(c *gin.Context, entry inboxEntry, input hookSettings, call hookCall) {
+	target := commandTarget{owner: entry.OwnerID, id: input.DeviceID}
 	if entry.ThreadID != nil {
 		// Preserve the legacy client's ability to recover the original PC receipt.
 		if data := g.hookCommand(c, target, call); data != nil {
@@ -56,22 +61,19 @@ func (g *ControlGateway) forwardHook(c *gin.Context, entry inboxEntry, input hoo
 		}
 		return
 	}
-	g.sendForward(c, entry, target, call, input.Action == "forwardTo")
-}
-
-func (g *ControlGateway) sendForward(c *gin.Context, entry inboxEntry, target commandTarget, call hookCall, explicit bool) {
 	claim := g.claimForward(c, entry, target.id)
 	if claim == nil {
 		return
 	}
-	data, status, code := g.sendHookCommand(c, target, call)
-	if code == "" && !sentHook(data, call.ThreadID) {
-		status, code = 409, "unknown_outcome"
+	reply := g.sendHookCommand(c, target, call)
+	if reply.code == "" && !sentHook(reply.data, call.ThreadID) ||
+		input.Action == "forwardTo" && reply.code == "conversation_unavailable" && !reply.rejected {
+		reply = hookCommandReply{status: 409, code: "unknown_outcome"}
 	}
 	updates := map[string]any{"forward_started_at": nil}
-	if code == "" {
-		updates["thread_id"], updates["handled"] = data["threadId"], true
-	} else if entry.ForwardDeviceID == nil && code != "unknown_outcome" && code != "request_conflict" {
+	if reply.code == "" {
+		updates["thread_id"], updates["handled"] = reply.data["threadId"], true
+	} else if entry.ForwardDeviceID == nil && reply.rejected {
 		// Only a definite rejection of the first attempt allows choosing a different PC.
 		updates["forward_device_id"] = nil
 	}
@@ -81,14 +83,14 @@ func (g *ControlGateway) sendForward(c *gin.Context, entry inboxEntry, target co
 		return
 	}
 	g.notifyHooks(entry.OwnerID, "")
-	if code != "" {
-		hookFailure(c, status, code)
+	if reply.code != "" {
+		hookFailure(c, reply.status, reply.code)
 		return
 	}
-	if explicit {
-		data["deviceId"] = target.id
+	if input.Action == "forwardTo" {
+		reply.data["deviceId"] = target.id
 	}
-	c.JSON(200, data)
+	c.JSON(200, reply.data)
 }
 
 func sentHook(data platform.JSON, expected string) bool {

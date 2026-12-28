@@ -92,7 +92,8 @@ func (g *ControlGateway) hookMessages(c *gin.Context, before string) gin.H {
 		db = db.Where("(created_at, id) < (?, ?)", anchor.CreatedAt, anchor.ID)
 	}
 	var messages []inboxEntry
-	err := db.Select("id,device_id,forward_device_id,hook_id,source,title,left(message,120) AS message,created_at,handled,thread_id").
+	err := db.Select("id,device_id,forward_device_id,hook_id,source,title," +
+		"left(message,120) AS message,created_at,handled,thread_id").
 		Order("created_at DESC, id DESC").Limit(maxInbox + 1).Find(&messages).Error
 	if err != nil {
 		hookWriteError(c, err)

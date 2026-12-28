@@ -131,35 +131,46 @@ func (g *ControlGateway) dispatchHook(c *gin.Context, hook *deviceHook, device s
 }
 
 func (g *ControlGateway) hookCommand(c *gin.Context, target commandTarget, call hookCall) platform.JSON {
-	data, status, code := g.sendHookCommand(c, target, call)
-	if code != "" {
-		hookFailure(c, status, code)
+	reply := g.sendHookCommand(c, target, call)
+	if reply.code != "" {
+		hookFailure(c, reply.status, reply.code)
 	}
-	return data
+	return reply.data
 }
 
-func (g *ControlGateway) sendHookCommand(c *gin.Context, target commandTarget, call hookCall) (platform.JSON, int, string) {
+type hookCommandReply struct {
+	data     platform.JSON
+	status   int
+	code     string
+	rejected bool // Only an explicit rejection proves no command was executed.
+}
+
+func (g *ControlGateway) sendHookCommand(c *gin.Context, target commandTarget, call hookCall) hookCommandReply {
 	target.interactive, target.webhooks, target.readOnly = true, true, true
 	target.accountHooks = call.Action == "project.list" || call.Action == "project.check" ||
 		call.Cwd != "" && call.Action != "conversation.create"
 	data, err := g.requestCommand(c.Request.Context(), target, platform.JSON{"type": "webhook-call", "request": call})
 	if errors.Is(err, errInteractiveHostRequired) {
-		return nil, 503, "computer_unavailable"
+		return hookCommandReply{status: 503, code: "computer_unavailable", rejected: true}
 	}
 	if err != nil || data == nil {
-		return nil, 504, "unknown_outcome"
+		return hookCommandReply{status: 504, code: "unknown_outcome"}
 	}
 	code, _ := data["error"].(string)
 	switch code {
 	case "":
-		return data, 200, ""
-	case "request_conflict", "changed", "unknown_outcome", "project_mismatch":
-		return nil, 409, code
+		return hookCommandReply{data: data, status: 200}
+	case "request_conflict", "unknown_outcome":
+		return hookCommandReply{status: 409, code: code}
+	case "changed", "project_mismatch":
+		return hookCommandReply{status: 409, code: code, rejected: true}
 	case "invalid_request":
-		return nil, 400, code
+		return hookCommandReply{status: 400, code: code, rejected: true}
 	case "busy":
-		return nil, 429, code
+		return hookCommandReply{status: 429, code: code, rejected: true}
 	default:
-		return nil, 503, "conversation_unavailable"
+		// Preserve the public v1 error for unrecognized PC responses, but never
+		// use an unrecognized response as permission to execute on another PC.
+		return hookCommandReply{status: 503, code: "conversation_unavailable", rejected: code == "conversation_unavailable"}
 	}
 }
