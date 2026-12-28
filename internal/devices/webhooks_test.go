@@ -15,6 +15,7 @@ import (
 func TestWebhookInputBoundaries(t *testing.T) {
 	for _, call := range []hookCall{
 		{Action: "message", Message: "review"}, {Action: "conversation.list", Search: "review", Cursor: "b/=="},
+		{Action: "device.list"},
 		{Action: "conversation.create", RequestID: "review-1", Message: "start", Cwd: "/code/project"},
 		{Action: "conversation.read", ThreadID: "th"}, {Action: "conversation.append", RequestID: "tx", ThreadID: "th", Message: "go"},
 		{Action: "conversation.stop", ThreadID: "th", TurnID: "turn-1"},
@@ -37,6 +38,9 @@ func TestWebhookInputBoundaries(t *testing.T) {
 		{Action: "project.check", Cwd: "/code"}, {Action: "project.list", Cwd: "/secret"},
 		{Action: "project.list", ThreadID: "th"}, {Action: "project.list", RequestID: "one"},
 		{Action: "project.list", Message: "run"}, {Action: "project.list", Search: strings.Repeat("s", 513)},
+		{Action: "device.list", Cwd: "/repo"}, {Action: "device.list", Search: "pc"},
+		{Action: "device.list", Message: "go"}, {Action: "device.list", RequestID: "send"},
+		{Action: "device.list", ThreadID: "thread"}, {Action: "device.list", Cursor: "more"},
 	} {
 		if call.valid() {
 			t.Errorf("invalid request accepted for %s", call.Action)

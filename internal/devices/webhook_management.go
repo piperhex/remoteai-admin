@@ -37,16 +37,7 @@ func (g *ControlGateway) ownHookDevice(c *gin.Context) {
 }
 
 func (g *ControlGateway) checkHookDevice(c *gin.Context, device string) bool {
-	if !deviceIDPattern.MatchString(device) {
-		hookFailure(c, 400, "invalid_device")
-		return false
-	}
-	row, err := g.service.owned(platform.User(c).ID, device)
-	if err != nil || strings.EqualFold(row.Platform, "android") {
-		hookFailure(c, 404, "unknown_device")
-		return false
-	}
-	return true
+	return g.checkOwnerComputer(c, platform.User(c).ID, device)
 }
 
 func (g *ControlGateway) scopedHooks(c *gin.Context) *gorm.DB {
@@ -70,11 +61,24 @@ func (g *ControlGateway) hookDashboard(c *gin.Context) {
 	reply["hooks"] = hooks
 	if device := c.Param("deviceId"); device != "" {
 		reply["connected"] = g.hookComputer(platform.User(c).ID, device, "").Connected
-	} else if !g.accountHookStatus(c, reply) {
+	} else if !g.accountHookStatus(c, reply, hooks) {
 		return
 	}
 	g.advertiseWebhookBase(reply)
 	c.JSON(200, reply)
+}
+
+func (s hookSettings) validScope(device string) bool {
+	switch s.Action {
+	case "create", "projects":
+		return device == "" || s.DeviceID == ""
+	case "createUnbound", "clearTarget":
+		return device == "" && s.DeviceID == "" && s.Cwd == nil
+	case "setTarget":
+		return device == ""
+	default:
+		return s.DeviceID == ""
+	}
 }
 
 func (g *ControlGateway) manageHook(c *gin.Context) {
@@ -82,14 +86,18 @@ func (g *ControlGateway) manageHook(c *gin.Context) {
 	if !hookJSON(c, &input) {
 		return
 	}
-	if input.DeviceID != "" && (c.Param("deviceId") != "" || input.Action != "create" && input.Action != "projects") {
+	if !input.validScope(c.Param("deviceId")) {
 		hookFailure(c, 400, "invalid_request")
 		return
 	}
+	input.DeviceID = strings.ToLower(input.DeviceID)
 	switch input.Action {
+	case "createUnbound":
+		g.createHook(c, input)
+		return
 	case "create", "projects":
 		if device := c.Param("deviceId"); device != "" {
-			input.DeviceID = device
+			input.DeviceID = strings.ToLower(device)
 		} else if !g.checkHookDevice(c, input.DeviceID) {
 			return
 		}
@@ -117,6 +125,8 @@ func (g *ControlGateway) manageHook(c *gin.Context) {
 		}
 	case "setProject":
 		g.setHookProject(c, input)
+	case "setTarget", "clearTarget":
+		g.setHookTarget(c, input)
 	case "rotate", "enable", "disable", "delete":
 		g.editHook(c, input)
 	case "open", "resolve", "reopen", "remove", "forward":
@@ -129,8 +139,8 @@ func (g *ControlGateway) manageHook(c *gin.Context) {
 // Lock the device when enforcing per-device limits, including concurrent calls on different hooks.
 func lockHookDevice(tx *gorm.DB, owner, device string) error {
 	var row Device
-	return tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("name").
-		Where(`"ownerId" = ? AND "deviceId" = ?`, owner, device).Take(&row).Error
+	return hookDevices(tx, owner).Clauses(clause.Locking{Strength: "UPDATE"}).Select("name").
+		Where(`"deviceId" = ?`, device).Take(&row).Error
 }
 
 var errHookLimit = errors.New("limit")
@@ -160,19 +170,14 @@ func (g *ControlGateway) createHook(c *gin.Context, input hookSettings) {
 		return
 	}
 	key, hash := issueHookKey()
-	hook := deviceHook{ID: uuid.NewString(), OwnerID: platform.User(c).ID, DeviceID: input.DeviceID,
+	hook := deviceHook{ID: uuid.NewString(), OwnerID: platform.User(c).ID,
 		Name: name, SecretHash: hash, Enabled: true, DefaultCwd: input.project()}
+	if input.Action != "createUnbound" {
+		hook.DeviceID = &input.DeviceID
+	}
 	err := g.service.deps.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
-		if err := lockHookDevice(tx, hook.OwnerID, hook.DeviceID); err != nil {
+		if err := reserveHookSlot(tx, hook.OwnerID, hook.DeviceID, ""); err != nil {
 			return err
-		}
-		var count int64
-		if err := tx.Model(&deviceHook{}).Where("owner_id = ? AND device_id = ?", hook.OwnerID, hook.DeviceID).
-			Count(&count).Error; err != nil {
-			return err
-		}
-		if count >= maxHooks {
-			return errHookLimit
 		}
 		return tx.Create(&hook).Error
 	})

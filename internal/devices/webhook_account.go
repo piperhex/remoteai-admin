@@ -6,10 +6,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/piperhex/remoteai-admin/internal/platform"
+	"gorm.io/gorm"
 )
 
-// The account view is independent of the selected Agent Hub computer. Device IDs are
-// used only when creating a key, requesting its project list or opening a conversation.
+// The account view is independent of the selected Agent Hub computer.
 type hookComputer struct {
 	DeviceID  string `json:"deviceId"`
 	Name      string `json:"name"`
@@ -30,21 +30,43 @@ func (g *ControlGateway) hookComputer(owner, id, name string) hookComputer {
 	return hookComputer{DeviceID: id, Name: name, Connected: ready, Projects: ready && session.accountHooks}
 }
 
-func (g *ControlGateway) accountHookStatus(c *gin.Context, reply gin.H) bool {
-	owner := platform.User(c).ID
+func hookDevices(db *gorm.DB, owner string) *gorm.DB {
+	return db.Model(&Device{}).Where(`"ownerId" = ? AND lower(platform) NOT IN ('android', 'ios')`, owner)
+}
+
+func (g *ControlGateway) hookComputers(c *gin.Context, owner string, fixed *string) ([]hookComputer, error) {
 	var devices []Device
-	err := g.service.deps.DB.WithContext(c.Request.Context()).Select(`"deviceId", name`).
-		Where(`"ownerId" = ? AND lower(platform) <> 'android'`, owner).
-		Order(`"lastSeenAt" DESC, "deviceId"`).Find(&devices).Error
-	if err != nil {
-		hookWriteError(c, err)
-		return false
+	db := hookDevices(g.service.deps.DB.WithContext(c.Request.Context()), owner).Select(`"deviceId", name`)
+	if fixed != nil {
+		db = db.Where(`"deviceId" = ?`, *fixed)
+	}
+	if err := db.Order(`"lastSeenAt" DESC, "deviceId"`).Find(&devices).Error; err != nil {
+		return nil, err
 	}
 	computers := make([]hookComputer, 0, len(devices))
 	for _, device := range devices {
 		computers = append(computers, g.hookComputer(owner, device.DeviceID, device.Name))
 	}
-	reply["computers"] = computers
+	return computers, nil
+}
+
+func (g *ControlGateway) accountHookStatus(c *gin.Context, reply gin.H, hooks []deviceHook) bool {
+	computers, err := g.hookComputers(c, platform.User(c).ID, nil)
+	if err != nil {
+		hookWriteError(c, err)
+		return false
+	}
+	// Existing account clients reject the whole inbox if any hook lacks a UUID.
+	// The extra array also advertises support to newer clients, even when empty.
+	fixed, unbound := make([]deviceHook, 0, len(hooks)), []deviceHook{}
+	for _, hook := range hooks {
+		if hook.DeviceID == nil {
+			unbound = append(unbound, hook)
+		} else {
+			fixed = append(fixed, hook)
+		}
+	}
+	reply["computers"], reply["hooks"], reply["unboundHooks"] = computers, fixed, unbound
 	return true
 }
 
@@ -156,10 +178,15 @@ func (g *ControlGateway) setHookProject(c *gin.Context, input hookSettings) {
 		hookWriteError(c, err)
 		return
 	}
-	if !g.checkHookProject(c, hook.DeviceID, *input.Cwd) {
+	if hook.DeviceID == nil {
+		hookFailure(c, 400, "device_required")
 		return
 	}
-	result := g.scopedHooks(c).Model(&deviceHook{}).Where("id = ?", input.ID).Update("default_cwd", *input.Cwd)
+	if !g.checkHookProject(c, *hook.DeviceID, *input.Cwd) {
+		return
+	}
+	result := g.scopedHooks(c).Model(&deviceHook{}).Where("id = ? AND device_id = ?", input.ID, *hook.DeviceID).
+		Update("default_cwd", *input.Cwd)
 	if hookUpdated(c, result) {
 		g.notifyHooks(platform.User(c).ID, "")
 		c.JSON(200, gin.H{"id": input.ID, "defaultCwd": *input.Cwd})

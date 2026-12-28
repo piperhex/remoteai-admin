@@ -53,27 +53,22 @@ func setupWebhookFixture(t *testing.T) *webhookFixture {
 		t.Fatal(tx.Error)
 	}
 	t.Cleanup(func() { tx.Rollback() })
-	upgrade, err := os.ReadFile("../../sql/20261227-webhooks.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	embedded, err := os.ReadFile("../migrations/053_webhooks.sql")
-	if err != nil || !bytes.Equal(upgrade, embedded) {
-		t.Fatal("schema drift")
-	}
-	if err = tx.Exec(string(upgrade)).Error; err != nil {
-		t.Fatal(err)
-	}
-	upgrade, err = os.ReadFile("../../sql/20261228-account-webhooks.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	embedded, err = os.ReadFile("../migrations/054_account_webhooks.sql")
-	if err != nil || !bytes.Equal(upgrade, embedded) {
-		t.Fatal("account webhook schema drift")
-	}
-	if err = tx.Exec(string(upgrade)).Error; err != nil {
-		t.Fatal(err)
+	for _, pair := range [][2]string{
+		{"20261227-webhooks.sql", "053_webhooks.sql"},
+		{"20261228-account-webhooks.sql", "054_account_webhooks.sql"},
+		{"20261228-webhook-targets.sql", "055_webhook_targets.sql"},
+	} {
+		upgrade, err := os.ReadFile("../../sql/" + pair[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		embedded, err := os.ReadFile("../migrations/" + pair[1])
+		if err != nil || !bytes.Equal(upgrade, embedded) {
+			t.Fatal("schema drift", pair[0])
+		}
+		if err = tx.Exec(string(upgrade)).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	f := &webhookFixture{t: t, db: tx, router: gin.New(), owner: uuid.NewString(), device: uuid.NewString(), second: uuid.NewString()}
 	f.principal = f.owner

@@ -42,7 +42,9 @@ func acceptsWebhooks(client *peer, message platform.JSON) bool {
 }
 
 func touchHook(tx *gorm.DB, hook *deviceHook) error {
+	// Do not act on a routing decision made before a concurrent settings change.
 	result := tx.Model(&deviceHook{}).Where("id = ? AND enabled AND secret_hash = ?", hook.ID, hook.SecretHash).
+		Where("device_id IS NOT DISTINCT FROM ? AND default_cwd = ?", hook.DeviceID, hook.DefaultCwd).
 		Update("last_used_at", time.Now().UTC())
 	if result.Error != nil {
 		return result.Error
@@ -54,7 +56,7 @@ func touchHook(tx *gorm.DB, hook *deviceHook) error {
 }
 
 func storeHookMessage(tx *gorm.DB, hook *deviceHook, entry *inboxEntry) (bool, error) {
-	if err := lockHookDevice(tx, hook.OwnerID, hook.DeviceID); err != nil {
+	if err := lockHookDevice(tx, hook.OwnerID, entry.DeviceID); err != nil {
 		return false, err
 	}
 	if err := touchHook(tx, hook); err != nil {
@@ -66,14 +68,14 @@ func storeHookMessage(tx *gorm.DB, hook *deviceHook, entry *inboxEntry) (bool, e
 		return false, found.Error
 	}
 	if found.RowsAffected != 0 {
-		if previous.Message != entry.Message || previous.Title != entry.Title {
+		if previous.DeviceID != entry.DeviceID || previous.Message != entry.Message || previous.Title != entry.Title {
 			return false, errHookConflict
 		}
 		entry.ID = previous.ID
 		return false, nil
 	}
 	var count int64
-	if err := tx.Model(&inboxEntry{}).Where("owner_id = ? AND device_id = ?", hook.OwnerID, hook.DeviceID).
+	if err := tx.Model(&inboxEntry{}).Where("owner_id = ? AND device_id = ?", hook.OwnerID, entry.DeviceID).
 		Count(&count).Error; err != nil {
 		return false, err
 	}
@@ -83,8 +85,8 @@ func storeHookMessage(tx *gorm.DB, hook *deviceHook, entry *inboxEntry) (bool, e
 	return true, tx.Create(entry).Error
 }
 
-func (g *ControlGateway) deliverHook(c *gin.Context, hook *deviceHook, call hookCall) {
-	entry := inboxEntry{ID: uuid.NewString(), HookID: hook.ID, DeviceID: hook.DeviceID, OwnerID: hook.OwnerID,
+func (g *ControlGateway) deliverHook(c *gin.Context, hook *deviceHook, device string, call hookCall) {
+	entry := inboxEntry{ID: uuid.NewString(), HookID: hook.ID, DeviceID: device, OwnerID: hook.OwnerID,
 		RequestID: call.RequestID, Source: hook.Name, Title: call.Title, Message: call.Message}
 	var created bool
 	err := g.service.deps.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
@@ -97,13 +99,13 @@ func (g *ControlGateway) deliverHook(c *gin.Context, hook *deviceHook, call hook
 		return
 	}
 	if created {
-		g.notifyHooks(hook.OwnerID, hook.DeviceID)
+		g.notifyHooks(hook.OwnerID, entry.DeviceID)
 	}
-	c.JSON(200, gin.H{"status": "received", "messageId": entry.ID, "requestId": entry.RequestID})
+	c.JSON(200, gin.H{"status": "received", "messageId": entry.ID, "requestId": entry.RequestID, "deviceId": device})
 }
 
-func (g *ControlGateway) dispatchHook(c *gin.Context, hook *deviceHook, call hookCall) {
-	if err := touchHook(g.service.deps.DB.WithContext(c.Request.Context()), hook); err != nil {
+func (g *ControlGateway) dispatchHook(c *gin.Context, hook *deviceHook, device string, call hookCall) {
+	if err := g.claimHookTarget(c, hook, device, call.RequestID); err != nil {
 		hookWriteError(c, err)
 		return
 	}
@@ -114,10 +116,11 @@ func (g *ControlGateway) dispatchHook(c *gin.Context, hook *deviceHook, call hoo
 	if call.Action != "project.list" && call.Cwd == "" {
 		call.Cwd = hook.DefaultCwd
 	}
-	data := g.hookCommand(c, commandTarget{owner: hook.OwnerID, id: hook.DeviceID}, call)
+	data := g.hookCommand(c, commandTarget{owner: hook.OwnerID, id: device}, call)
 	if data == nil {
 		return
 	}
+	data["deviceId"] = device
 	if requestID != "" {
 		data["requestId"] = requestID
 	}

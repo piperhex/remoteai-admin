@@ -36,7 +36,7 @@ const (
 type deviceHook struct {
 	ID         string     `json:"id"`
 	OwnerID    string     `json:"-"`
-	DeviceID   string     `json:"deviceId"`
+	DeviceID   *string    `json:"deviceId"`
 	DefaultCwd string     `json:"defaultCwd,omitempty"`
 	Name       string     `json:"name"`
 	SecretHash []byte     `json:"-"`
@@ -63,7 +63,12 @@ type inboxEntry struct {
 
 func (inboxEntry) TableName() string { return "webhook_messages" }
 
-// The public API never accepts routing targets, owner credentials or arbitrary device commands.
+// Keep routing metadata out of the strict PC command protocol.
+type incomingHook struct {
+	hookCall
+	DeviceID *string `json:"deviceId"`
+}
+
 type hookCall struct {
 	Action    string `json:"action"`
 	RequestID string `json:"requestId,omitempty"`
@@ -114,6 +119,8 @@ func (a hookCall) valid() bool {
 		return false
 	}
 	switch a.Action {
+	case "device.list":
+		return a.ThreadID == "" && a.Cwd == ""
 	case "project.list", "conversation.list":
 		return (a.Action != "project.list" || a.Cwd == "") && a.ThreadID == "" &&
 			len(a.Cursor) <= 2048 && len(a.Search) <= 512 &&
@@ -229,14 +236,14 @@ func (g *ControlGateway) receiveHook(c *gin.Context) {
 	if hook == nil {
 		return
 	}
-	var call hookCall
+	var call incomingHook
 	if !hookJSON(c, &call) {
 		return
 	}
 	if call.Action == "" {
 		call.Action = "message"
 	}
-	if !call.valid() {
+	if !call.valid() || (call.Action == "device.list" && call.DeviceID != nil) {
 		hookFailure(c, 400, "invalid_request")
 		return
 	}
@@ -244,12 +251,20 @@ func (g *ControlGateway) receiveHook(c *gin.Context) {
 		hookFailure(c, 429, "rate_limited")
 		return
 	}
+	if call.Action == "device.list" {
+		g.listHookDevices(c, hook)
+		return
+	}
+	device, ok := g.resolveHookDevice(c, hook, call.DeviceID)
+	if !ok {
+		return
+	}
 	if call.Action == "message" {
 		if call.RequestID == "" {
 			call.RequestID = uuid.NewString()
 		}
-		g.deliverHook(c, hook, call)
+		g.deliverHook(c, hook, device, call.hookCall)
 		return
 	}
-	g.dispatchHook(c, hook, call)
+	g.dispatchHook(c, hook, device, call.hookCall)
 }

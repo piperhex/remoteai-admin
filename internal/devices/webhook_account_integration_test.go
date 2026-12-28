@@ -239,6 +239,9 @@ func (f *webhookFixture) relay(p *peer) <-chan hookCall {
 				if cmd.Type != "webhook-call" {
 					continue
 				}
+				if strings.Contains(string(frame.bytes), `"deviceId"`) {
+					f.t.Error("routing metadata must not enter the strict PC command")
+				}
 				calls <- cmd.Request
 				data := map[string]any{"status": "sent", "threadId": "thread"}
 				switch cmd.Request.Action {
