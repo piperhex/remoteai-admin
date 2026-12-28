@@ -19,6 +19,7 @@ type controlSession struct {
 	expires             time.Time
 	accountAuthSync     bool
 	webhooks            bool
+	accountHooks        bool
 }
 type pendingCommand struct {
 	peer     *peer
@@ -30,10 +31,11 @@ type commandReply struct {
 	err  error
 }
 type commandTarget struct {
-	owner, id   string
-	interactive bool
-	readOnly    bool
-	webhooks    bool
+	owner, id    string
+	interactive  bool
+	readOnly     bool
+	webhooks     bool
+	accountHooks bool
 }
 
 var errInteractiveHostRequired = errors.New("interactive desktop host required")
@@ -54,10 +56,12 @@ type ControlGateway struct {
 	updatePeers          *updatePeerTracker
 	updateCluster        *updatePeerCluster
 	webhookLimits        webhookLimits
+	webhookOrigin        string
 }
 
 func newControlGateway(service *Service) *ControlGateway {
-	gateway := &ControlGateway{service: service, sessions: map[*peer]controlSession{}, sockets: map[string]*peer{},
+	gateway := &ControlGateway{service: service, webhookOrigin: uuid.NewString(),
+		sessions: map[*peer]controlSession{}, sockets: map[string]*peer{},
 		subscribers: map[string]map[*peer]bool{}, pending: map[string]pendingCommand{},
 		updates: map[string]pendingAppUpdate{}, commands: map[string]pendingRemoteCommand{},
 		accountUsage: map[string]pendingAccountUsage{},
@@ -226,7 +230,8 @@ func (g *ControlGateway) authenticateDevice(client *peer, message platform.JSON,
 		return nil
 	}
 	g.sessions[client] = controlSession{owner: owner, device: id, kind: "device",
-		accountAuthSync: hasAccountAuthSync(message), webhooks: acceptsWebhooks(client, message)}
+		accountAuthSync: hasAccountAuthSync(message), webhooks: acceptsWebhooks(client, message),
+		accountHooks: acceptsAccountHooks(message)}
 	g.sockets[owner+":"+id] = client
 	g.mu.Unlock()
 	if client.serviceHost.Load() {
@@ -248,7 +253,8 @@ func (g *ControlGateway) subscribe(client *peer, message platform.JSON, timer *t
 	}
 	timer.Stop()
 	g.mu.Lock()
-	g.sessions[client] = controlSession{owner: owner, kind: "subscriber", expires: expires}
+	g.sessions[client] = controlSession{owner: owner, kind: "subscriber", expires: expires,
+		accountHooks: acceptsAccountHooks(message)}
 	if g.subscribers[owner] == nil {
 		g.subscribers[owner] = map[*peer]bool{}
 	}
@@ -293,7 +299,7 @@ func (g *ControlGateway) requestCommand(ctx context.Context, target commandTarge
 	commandID := uuid.NewString()
 	g.mu.Lock()
 	client := g.sockets[target.owner+":"+target.id]
-	if target.webhooks && !g.sessions[client].webhooks {
+	if target.webhooks && !g.sessions[client].webhooks || target.accountHooks && !g.sessions[client].accountHooks {
 		g.mu.Unlock()
 		return nil, errInteractiveHostRequired
 	}

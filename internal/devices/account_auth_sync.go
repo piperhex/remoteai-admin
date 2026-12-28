@@ -39,17 +39,21 @@ func (g *ControlGateway) deliverAccountAuthUpdate(update accountAuthUpdate) {
 	}
 }
 
-func (g *ControlGateway) startAccountAuthSync() func() {
+func (g *ControlGateway) startAccountEvents() func() {
 	deps := g.service.deps
 	ctx, cancel := context.WithCancel(context.Background())
 	if deps.Redis != nil {
-		sub := deps.Redis.Subscribe(ctx, accountAuthSyncTopic)
+		topics := []string{accountAuthSyncTopic, hookEventTopic}
+		sub := deps.Redis.Subscribe(ctx, topics...)
 		ready, stop := context.WithTimeout(ctx, 3*time.Second)
-		if _, err := sub.Receive(ready); err != nil {
-			slog.Warn("account credential subscription is reconnecting", "error", err)
+		for range topics {
+			if _, err := sub.Receive(ready); err != nil {
+				slog.Warn("account subscription is reconnecting", "error", err)
+				break
+			}
 		}
 		stop()
-		go g.listenAccountAuthUpdates(ctx, sub)
+		go g.listenAccountEvents(ctx, sub)
 	}
 	deps.AccountAuthChanged = func(owner string, ids []string) {
 		g.publishAccountAuthUpdate(ctx, accountAuthUpdate{owner, ids})
@@ -75,7 +79,7 @@ func (g *ControlGateway) publishAccountAuthUpdate(ctx context.Context, update ac
 	}
 }
 
-func (g *ControlGateway) listenAccountAuthUpdates(ctx context.Context, sub *redis.PubSub) {
+func (g *ControlGateway) listenAccountEvents(ctx context.Context, sub *redis.PubSub) {
 	defer sub.Close()
 	channel := sub.Channel()
 	for {
@@ -86,8 +90,13 @@ func (g *ControlGateway) listenAccountAuthUpdates(ctx context.Context, sub *redi
 			if !ok {
 				return
 			}
+			if message.Channel == hookEventTopic {
+				g.receiveHookEvent(message.Payload)
+				continue
+			}
 			var update accountAuthUpdate
-			if len(message.Payload) <= 256*1024 && json.Unmarshal([]byte(message.Payload), &update) == nil &&
+			if message.Channel == accountAuthSyncTopic && len(message.Payload) <= 256*1024 &&
+				json.Unmarshal([]byte(message.Payload), &update) == nil &&
 				update.Owner != "" {
 				g.deliverAccountAuthUpdate(update)
 			}

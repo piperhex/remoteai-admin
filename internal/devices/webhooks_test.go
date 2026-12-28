@@ -18,6 +18,10 @@ func TestWebhookInputBoundaries(t *testing.T) {
 		{Action: "conversation.create", RequestID: "review-1", Message: "start", Cwd: "/code/project"},
 		{Action: "conversation.read", ThreadID: "th"}, {Action: "conversation.append", RequestID: "tx", ThreadID: "th", Message: "go"},
 		{Action: "conversation.stop", ThreadID: "th", TurnID: "turn-1"},
+		{Action: "project.list"}, {Action: "project.list", Search: "review", Cursor: "50"},
+		{Action: "conversation.list", Cwd: "/code"},
+		{Action: "conversation.append", Cwd: "/code", ThreadID: "th", RequestID: "tx", Message: "review"},
+		{Action: "conversation.read", Cwd: "/code", ThreadID: "th"},
 	} {
 		if !call.valid() {
 			t.Errorf("valid request rejected for %s", call.Action)
@@ -30,6 +34,9 @@ func TestWebhookInputBoundaries(t *testing.T) {
 		{Action: "message", Message: "\t"}, {Action: "message", Message: "a", Cwd: "/project"},
 		{Action: "message", Message: strings.Repeat("中", 22000)}, {Action: "message", Message: "a", Title: "x\r\n"},
 		{Action: "message", RequestID: strings.Repeat("x", 65), Message: "a"}, {Action: "remote-command", Message: "x"},
+		{Action: "project.check", Cwd: "/code"}, {Action: "project.list", Cwd: "/secret"},
+		{Action: "project.list", ThreadID: "th"}, {Action: "project.list", RequestID: "one"},
+		{Action: "project.list", Message: "run"}, {Action: "project.list", Search: strings.Repeat("s", 513)},
 	} {
 		if call.valid() {
 			t.Errorf("invalid request accepted for %s", call.Action)
@@ -67,7 +74,7 @@ func TestWebhookV1RejectsUnauthorizedAndMalformedRequests(t *testing.T) {
 	router := gin.New()
 	g.registerWebhooks(router)
 	const id = "00000000-0000-4000-8000-000000000001"
-	for _, path := range []string{"/api/v1/webhooks/" + id, "/api/v1/devices/" + id + "/webhooks"} {
+	for _, path := range []string{"/api/v1/webhooks/" + id, "/api/v1/devices/" + id + "/webhooks", AccountHooksPath} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest("POST", path+"?key=invalid", strings.NewReader(`{}`))
 		req.Header.Set("Content-Type", "application/json")

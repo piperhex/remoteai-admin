@@ -3,6 +3,7 @@ package devices
 import (
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,24 +36,9 @@ func (l *webhookLimits) allow(id string, now time.Time) bool {
 }
 
 func acceptsWebhooks(client *peer, message platform.JSON) bool {
-	return !client.serviceHost.Load() && slices.Contains(normalizeCapabilities(message["capabilities"]), webhookCapability)
-}
-
-func (g *ControlGateway) hookConnected(owner, id string) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	p := g.sockets[owner+":"+id]
-	return p != nil && !p.closed.Load() && g.sessions[p].webhooks
-}
-
-// Send only a wake-up. The authenticated inbox remains authoritative after reconnects.
-func (g *ControlGateway) notifyHook(hook *deviceHook) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	p := g.sockets[hook.OwnerID+":"+hook.DeviceID]
-	if p != nil && !p.closed.Load() && g.sessions[p].webhooks {
-		p.send(platform.JSON{"type": "webhook-message", "deviceId": hook.DeviceID}, nil)
-	}
+	os, _ := message["platform"].(string)
+	return !client.serviceHost.Load() && !strings.EqualFold(os, "android") &&
+		slices.Contains(normalizeCapabilities(message["capabilities"]), webhookCapability)
 }
 
 func touchHook(tx *gorm.DB, hook *deviceHook) error {
@@ -111,7 +97,7 @@ func (g *ControlGateway) deliverHook(c *gin.Context, hook *deviceHook, call hook
 		return
 	}
 	if created {
-		g.notifyHook(hook)
+		g.notifyHooks(hook.OwnerID, hook.DeviceID)
 	}
 	c.JSON(200, gin.H{"status": "received", "messageId": entry.ID, "requestId": entry.RequestID})
 }
@@ -125,6 +111,9 @@ func (g *ControlGateway) dispatchHook(c *gin.Context, hook *deviceHook, call hoo
 	if requestID != "" {
 		call.RequestID = "hook-" + hook.ID + "-" + requestID
 	}
+	if call.Action != "project.list" && call.Cwd == "" {
+		call.Cwd = hook.DefaultCwd
+	}
 	data := g.hookCommand(c, commandTarget{owner: hook.OwnerID, id: hook.DeviceID}, call)
 	if data == nil {
 		return
@@ -132,12 +121,16 @@ func (g *ControlGateway) dispatchHook(c *gin.Context, hook *deviceHook, call hoo
 	if requestID != "" {
 		data["requestId"] = requestID
 	}
+	if call.Action == "project.list" {
+		data["defaultCwd"] = hook.DefaultCwd
+	}
 	c.JSON(200, data)
 }
 
 func (g *ControlGateway) forwardHook(c *gin.Context, entry inboxEntry, input hookSettings) {
 	// A retry of an uncertain handoff always reuses the same durable PC request.
-	call := hookCall{Action: "conversation.create", RequestID: "inbox-" + entry.ID, Message: input.Message, Cwd: input.Cwd}
+	call := hookCall{Action: "conversation.create", RequestID: "inbox-" + entry.ID, Message: input.Message,
+		Cwd: input.project()}
 	if input.ThreadID == "" {
 		call.Title = entry.Title
 	} else {
@@ -148,7 +141,14 @@ func (g *ControlGateway) forwardHook(c *gin.Context, entry inboxEntry, input hoo
 		hookFailure(c, 400, "invalid_request")
 		return
 	}
-	data := g.ownerHookCommand(c, call)
+	if call.Cwd == "" {
+		cwd, ok := g.entryProject(c, entry)
+		if !ok {
+			return
+		}
+		call.Cwd = cwd
+	}
+	data := g.hookCommand(c, commandTarget{owner: entry.OwnerID, id: entry.DeviceID}, call)
 	if data == nil {
 		return
 	}
@@ -165,16 +165,14 @@ func (g *ControlGateway) forwardHook(c *gin.Context, entry inboxEntry, input hoo
 		hookFailure(c, 409, "unknown_outcome")
 		return
 	}
+	g.notifyHooks(entry.OwnerID, "")
 	c.JSON(200, data)
-}
-
-func (g *ControlGateway) ownerHookCommand(c *gin.Context, call hookCall) platform.JSON {
-	target := commandTarget{owner: platform.User(c).ID, id: c.Param("deviceId")}
-	return g.hookCommand(c, target, call)
 }
 
 func (g *ControlGateway) hookCommand(c *gin.Context, target commandTarget, call hookCall) platform.JSON {
 	target.interactive, target.webhooks, target.readOnly = true, true, true
+	target.accountHooks = call.Action == "project.list" || call.Action == "project.check" ||
+		call.Cwd != "" && call.Action != "conversation.create"
 	data, err := g.requestCommand(c.Request.Context(), target, platform.JSON{"type": "webhook-call", "request": call})
 	if errors.Is(err, errInteractiveHostRequired) {
 		hookFailure(c, 503, "computer_unavailable")
@@ -188,7 +186,7 @@ func (g *ControlGateway) hookCommand(c *gin.Context, target commandTarget, call 
 	switch code {
 	case "":
 		return data
-	case "request_conflict", "changed", "unknown_outcome":
+	case "request_conflict", "changed", "unknown_outcome", "project_mismatch":
 		hookFailure(c, 409, code)
 	case "invalid_request":
 		hookFailure(c, 400, code)

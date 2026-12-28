@@ -23,18 +23,21 @@ import (
 
 // These routes have dedicated bounded decoders after their respective auth checks.
 const (
-	HookPath          = "/api/v1/webhooks/:hookId"
-	HookSettingsPath  = "/api/v1/devices/:deviceId/webhooks"
-	webhookCapability = "webhooks-v1"
-	maxHookBody       = 128 << 10
-	maxHooks          = 20
-	maxInbox          = 500
+	HookPath              = "/api/v1/webhooks/:hookId"
+	HookSettingsPath      = "/api/v1/devices/:deviceId/webhooks"
+	AccountHooksPath      = "/api/v1/account/webhooks"
+	webhookCapability     = "webhooks-v1"
+	accountHookCapability = "webhooks-account-v1"
+	maxHookBody           = 128 << 10
+	maxHooks              = 20
+	maxInbox              = 500
 )
 
 type deviceHook struct {
 	ID         string     `json:"id"`
 	OwnerID    string     `json:"-"`
-	DeviceID   string     `json:"-"`
+	DeviceID   string     `json:"deviceId"`
+	DefaultCwd string     `json:"defaultCwd,omitempty"`
 	Name       string     `json:"name"`
 	SecretHash []byte     `json:"-"`
 	Enabled    bool       `json:"enabled"`
@@ -47,7 +50,7 @@ func (deviceHook) TableName() string { return "device_webhooks" }
 type inboxEntry struct {
 	ID        string    `json:"id"`
 	OwnerID   string    `json:"-"`
-	DeviceID  string    `json:"-"`
+	DeviceID  string    `json:"deviceId"`
 	HookID    string    `json:"hookId"`
 	Source    string    `json:"source"`
 	RequestID string    `json:"-"`
@@ -93,7 +96,7 @@ func (a hookCall) valid() bool {
 		return false
 	}
 	// Reject irrelevant inputs rather than turning an ambiguous request into a different operation.
-	if a.Action != "conversation.list" && (a.Cursor != "" || a.Search != "") ||
+	if a.Action != "conversation.list" && a.Action != "project.list" && (a.Cursor != "" || a.Search != "") ||
 		a.Action != "conversation.stop" && a.TurnID != "" {
 		return false
 	}
@@ -101,7 +104,7 @@ func (a hookCall) valid() bool {
 		return hookText(a.Message) && a.ThreadID == "" &&
 			(a.Action == "message" && a.Cwd == "" || a.Action == "conversation.create" && a.RequestID != "")
 	}
-	if a.Cwd != "" || a.Title != "" {
+	if a.Title != "" {
 		return false
 	}
 	if a.Action == "conversation.append" {
@@ -111,8 +114,9 @@ func (a hookCall) valid() bool {
 		return false
 	}
 	switch a.Action {
-	case "conversation.list":
-		return a.ThreadID == "" && len(a.Cursor) <= 2048 && len(a.Search) <= 512 &&
+	case "project.list", "conversation.list":
+		return (a.Action != "project.list" || a.Cwd == "") && a.ThreadID == "" &&
+			len(a.Cursor) <= 2048 && len(a.Search) <= 512 &&
 			!strings.ContainsRune(a.Search+a.Cursor, 0)
 	case "conversation.read":
 		return hookIdentifier.MatchString(a.ThreadID)
@@ -128,6 +132,9 @@ func (g *ControlGateway) registerWebhooks(router *gin.Engine) {
 	owner := router.Group(HookSettingsPath, noHookCache, g.service.deps.RequireAuth(), g.ownHookDevice)
 	owner.GET("", g.hookDashboard)
 	owner.POST("", g.manageHook)
+	account := router.Group(AccountHooksPath, noHookCache, g.service.deps.RequireAuth())
+	account.GET("", g.hookDashboard)
+	account.POST("", g.manageHook)
 }
 
 func noHookCache(c *gin.Context) {

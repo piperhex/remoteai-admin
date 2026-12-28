@@ -34,7 +34,7 @@ func New(deps *platform.Dependencies) (*gin.Engine, *devices.Runtime, error) {
 	}
 	router.Use(platform.TrackSyncRequest, transportHeaders(), recovery(), guard.Ingress(),
 		platform.RequestBodyParser("/api/mailbox/accounts/:id/send", devices.HookPath, devices.HookSettingsPath,
-			telemetryguard.DiscoveryClicks,
+			devices.AccountHooksPath, telemetryguard.DiscoveryClicks,
 			telemetryguard.GuestDiscoveryClicks), cors())
 	contract, err := platform.LoadContract()
 	if err != nil {

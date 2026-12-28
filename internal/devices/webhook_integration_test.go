@@ -64,6 +64,17 @@ func setupWebhookFixture(t *testing.T) *webhookFixture {
 	if err = tx.Exec(string(upgrade)).Error; err != nil {
 		t.Fatal(err)
 	}
+	upgrade, err = os.ReadFile("../../sql/20261228-account-webhooks.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedded, err = os.ReadFile("../migrations/054_account_webhooks.sql")
+	if err != nil || !bytes.Equal(upgrade, embedded) {
+		t.Fatal("account webhook schema drift")
+	}
+	if err = tx.Exec(string(upgrade)).Error; err != nil {
+		t.Fatal(err)
+	}
 	f := &webhookFixture{t: t, db: tx, router: gin.New(), owner: uuid.NewString(), device: uuid.NewString(), second: uuid.NewString()}
 	f.principal = f.owner
 	if err = tx.Exec(`INSERT INTO users(id,email,"passwordHash") VALUES(?,?,?)`, f.owner, f.owner+"@example.test", "fake").Error; err != nil {
@@ -82,7 +93,7 @@ func setupWebhookFixture(t *testing.T) *webhookFixture {
 		return &platform.Principal{ID: f.principal}, nil
 	}}
 	f.gateway = newControlGateway(&Service{deps})
-	f.router.Use(platform.RequestBodyParser(HookPath, HookSettingsPath))
+	f.router.Use(platform.RequestBodyParser(HookPath, HookSettingsPath, AccountHooksPath))
 	f.gateway.registerWebhooks(f.router)
 	return f
 }

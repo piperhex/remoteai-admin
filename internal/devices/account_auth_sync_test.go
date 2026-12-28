@@ -49,7 +49,7 @@ func TestAccountAuthSyncCapabilityIsExplicitAndBackwardCompatible(t *testing.T) 
 func TestAccountAuthUploadTriggersTheLocalDeliveryHookWithoutRedis(t *testing.T) {
 	deps := &platform.Dependencies{}
 	g := newControlGateway(&Service{deps})
-	stop := g.startAccountAuthSync()
+	stop := g.startAccountEvents()
 	defer stop()
 	client := queuedPeer()
 	g.sessions[client] = controlSession{owner: "alice", device: "pc", kind: "device", accountAuthSync: true}

@@ -12,49 +12,67 @@ import (
 )
 
 type hookSettings struct {
-	Action   string `json:"action"`
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	ThreadID string `json:"threadId"`
-	Message  string `json:"message"`
-	Search   string `json:"search"`
-	Cursor   string `json:"cursor"`
-	Cwd      string `json:"cwd"`
+	Action   string  `json:"action"`
+	DeviceID string  `json:"deviceId"`
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	ThreadID string  `json:"threadId"`
+	Message  string  `json:"message"`
+	Search   string  `json:"search"`
+	Cursor   string  `json:"cursor"`
+	Cwd      *string `json:"cwd"`
+}
+
+func (s hookSettings) project() string {
+	if s.Cwd == nil {
+		return ""
+	}
+	return *s.Cwd
 }
 
 func (g *ControlGateway) ownHookDevice(c *gin.Context) {
-	device := c.Param("deviceId")
+	if g.checkHookDevice(c, c.Param("deviceId")) {
+		c.Next()
+	}
+}
+
+func (g *ControlGateway) checkHookDevice(c *gin.Context, device string) bool {
 	if !deviceIDPattern.MatchString(device) {
 		hookFailure(c, 400, "invalid_device")
-		return
+		return false
 	}
 	row, err := g.service.owned(platform.User(c).ID, device)
 	if err != nil || strings.EqualFold(row.Platform, "android") {
 		hookFailure(c, 404, "unknown_device")
-		return
+		return false
 	}
-	c.Next()
+	return true
 }
 
 func (g *ControlGateway) scopedHooks(c *gin.Context) *gorm.DB {
-	return g.service.deps.DB.WithContext(c.Request.Context()).
-		Where("owner_id = ? AND device_id = ?", platform.User(c).ID, c.Param("deviceId"))
+	db := g.service.deps.DB.WithContext(c.Request.Context()).Where("owner_id = ?", platform.User(c).ID)
+	if device := c.Param("deviceId"); device != "" {
+		return db.Where("device_id = ?", device)
+	}
+	return db
 }
 
 func (g *ControlGateway) hookDashboard(c *gin.Context) {
 	var hooks []deviceHook
-	var messages []inboxEntry
 	if err := g.scopedHooks(c).Omit("secret_hash").Order("created_at DESC, id DESC").Find(&hooks).Error; err != nil {
 		hookFailure(c, 503, "unavailable")
 		return
 	}
-	if err := g.scopedHooks(c).Select("id,hook_id,source,title,left(message,120) AS message,created_at,handled,thread_id").
-		Order("created_at DESC, id DESC").Limit(maxInbox).Find(&messages).Error; err != nil {
-		hookFailure(c, 503, "unavailable")
+	reply := g.hookMessages(c, "")
+	if reply == nil {
 		return
 	}
-	ready := g.hookConnected(platform.User(c).ID, c.Param("deviceId"))
-	reply := gin.H{"hooks": hooks, "messages": messages, "connected": ready}
+	reply["hooks"] = hooks
+	if device := c.Param("deviceId"); device != "" {
+		reply["connected"] = g.hookComputer(platform.User(c).ID, device, "").Connected
+	} else if !g.accountHookStatus(c, reply) {
+		return
+	}
 	g.advertiseWebhookBase(reply)
 	c.JSON(200, reply)
 }
@@ -64,19 +82,28 @@ func (g *ControlGateway) manageHook(c *gin.Context) {
 	if !hookJSON(c, &input) {
 		return
 	}
-	switch input.Action {
-	case "create":
-		g.createHook(c, strings.TrimSpace(input.Name))
+	if input.DeviceID != "" && (c.Param("deviceId") != "" || input.Action != "create" && input.Action != "projects") {
+		hookFailure(c, 400, "invalid_request")
 		return
-	case "conversations":
-		call := hookCall{Action: "conversation.list", Cursor: input.Cursor, Search: input.Search}
-		if !call.valid() {
-			hookFailure(c, 400, "invalid_request")
+	}
+	switch input.Action {
+	case "create", "projects":
+		if device := c.Param("deviceId"); device != "" {
+			input.DeviceID = device
+		} else if !g.checkHookDevice(c, input.DeviceID) {
 			return
 		}
-		if data := g.ownerHookCommand(c, call); data != nil {
-			c.JSON(200, data)
+		if input.Action == "projects" {
+			g.listHookItems(c, input.DeviceID, hookCall{Action: "project.list", Cursor: input.Cursor, Search: input.Search})
+		} else {
+			g.createHook(c, input)
 		}
+		return
+	case "pending":
+		g.hookPending(c)
+		return
+	case "conversations":
+		g.hookConversations(c, input)
 		return
 	}
 	if !deviceIDPattern.MatchString(input.ID) {
@@ -84,6 +111,12 @@ func (g *ControlGateway) manageHook(c *gin.Context) {
 		return
 	}
 	switch input.Action {
+	case "older":
+		if reply := g.hookMessages(c, input.ID); reply != nil {
+			c.JSON(200, reply)
+		}
+	case "setProject":
+		g.setHookProject(c, input)
 	case "rotate", "enable", "disable", "delete":
 		g.editHook(c, input)
 	case "open", "resolve", "reopen", "remove", "forward":
@@ -117,14 +150,18 @@ func hookWriteError(c *gin.Context, err error) {
 	}
 }
 
-func (g *ControlGateway) createHook(c *gin.Context, name string) {
+func (g *ControlGateway) createHook(c *gin.Context, input hookSettings) {
+	name := strings.TrimSpace(input.Name)
 	if !hookLabel(name, 80) {
 		hookFailure(c, 400, "invalid_name")
 		return
 	}
+	if !g.checkHookProject(c, input.DeviceID, input.project()) {
+		return
+	}
 	key, hash := issueHookKey()
-	hook := deviceHook{ID: uuid.NewString(), OwnerID: platform.User(c).ID, DeviceID: c.Param("deviceId"),
-		Name: name, SecretHash: hash, Enabled: true}
+	hook := deviceHook{ID: uuid.NewString(), OwnerID: platform.User(c).ID, DeviceID: input.DeviceID,
+		Name: name, SecretHash: hash, Enabled: true, DefaultCwd: input.project()}
 	err := g.service.deps.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		if err := lockHookDevice(tx, hook.OwnerID, hook.DeviceID); err != nil {
 			return err
@@ -144,6 +181,7 @@ func (g *ControlGateway) createHook(c *gin.Context, name string) {
 		return
 	}
 	reply := gin.H{"id": hook.ID, "key": key}
+	g.notifyHooks(hook.OwnerID, "")
 	g.advertiseWebhookBase(reply)
 	c.JSON(201, reply)
 }
@@ -164,6 +202,7 @@ func (g *ControlGateway) editHook(c *gin.Context, input hookSettings) {
 		result = db.Update("enabled", input.Action == "enable")
 	}
 	if hookUpdated(c, result) {
+		g.notifyHooks(platform.User(c).ID, "")
 		c.JSON(200, response)
 	}
 }
@@ -201,6 +240,7 @@ func (g *ControlGateway) editInbox(c *gin.Context, input hookSettings) {
 		db = db.Update("handled", input.Action == "resolve")
 	}
 	if hookUpdated(c, db) {
+		g.notifyHooks(platform.User(c).ID, "")
 		c.JSON(200, gin.H{"id": input.ID})
 	}
 }

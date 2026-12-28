@@ -332,17 +332,17 @@ func sendChatPolicy(client *peer, policy map[string]interface{}) {
 }
 
 type Runtime struct {
-	stopAccountAuthSync func()
-	stopLounge          func()
-	stopPush            func()
-	stopUpdateCache     func()
-	control             *ControlGateway
-	chat                *ChatGateway
+	stopAccountEvents func()
+	stopLounge        func()
+	stopPush          func()
+	stopUpdateCache   func()
+	control           *ControlGateway
+	chat              *ChatGateway
 }
 
 func (runtime *Runtime) Close() error {
-	if runtime.stopAccountAuthSync != nil {
-		runtime.stopAccountAuthSync()
+	if runtime.stopAccountEvents != nil {
+		runtime.stopAccountEvents()
 	}
 	if runtime.stopLounge != nil {
 		runtime.stopLounge()
