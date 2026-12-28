@@ -76,6 +76,8 @@ func (s hookSettings) validScope(device string) bool {
 		return device == "" && s.DeviceID == "" && s.Cwd == nil
 	case "setTarget":
 		return device == ""
+	case "targetConversations", "forwardTo":
+		return device == "" && s.Cwd != nil && deviceIDPattern.MatchString(s.DeviceID)
 	default:
 		return s.DeviceID == ""
 	}
@@ -110,7 +112,7 @@ func (g *ControlGateway) manageHook(c *gin.Context) {
 	case "pending":
 		g.hookPending(c)
 		return
-	case "conversations":
+	case "conversations", "targetConversations":
 		g.hookConversations(c, input)
 		return
 	}
@@ -129,7 +131,7 @@ func (g *ControlGateway) manageHook(c *gin.Context) {
 		g.setHookTarget(c, input)
 	case "rotate", "enable", "disable", "delete":
 		g.editHook(c, input)
-	case "open", "resolve", "reopen", "remove", "forward":
+	case "open", "resolve", "reopen", "remove", "forward", "forwardTo":
 		g.editInbox(c, input)
 	default:
 		hookFailure(c, 400, "invalid_request")
@@ -228,15 +230,16 @@ func (g *ControlGateway) editInbox(c *gin.Context, input hookSettings) {
 	db := g.scopedHooks(c).Model(&inboxEntry{}).Where("id = ?", input.ID)
 	var entry inboxEntry
 	switch input.Action {
-	case "open", "forward":
+	case "open", "forward", "forwardTo":
 		if err := db.Take(&entry).Error; err != nil {
 			hookWriteError(c, err)
 			return
 		}
-		if input.Action == "forward" {
+		if input.Action != "open" {
 			g.forwardHook(c, entry, input)
 			return
 		}
+		entry.presentDestination()
 		c.JSON(200, entry)
 		return
 	case "remove":

@@ -249,7 +249,9 @@ func (f *webhookFixture) relay(p *peer) <-chan hookCall {
 					data = map[string]any{"valid": cmd.Request.Cwd == "/repo" || cmd.Request.Cwd == "/other"}
 				case "project.list":
 					data = map[string]any{"projects": []any{map[string]any{"name": "Empty", "cwd": "/repo"}}}
-				case "conversation.read":
+				case "conversation.list":
+					data = map[string]any{"conversations": []any{map[string]any{"threadId": "thread", "name": "Review", "cwd": cmd.Request.Cwd}}}
+				case "conversation.read", "conversation.append":
 					if cmd.Request.ThreadID == "wrong" {
 						data = map[string]any{"error": "project_mismatch"}
 					}

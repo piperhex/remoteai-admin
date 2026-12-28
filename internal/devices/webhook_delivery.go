@@ -130,73 +130,36 @@ func (g *ControlGateway) dispatchHook(c *gin.Context, hook *deviceHook, device s
 	c.JSON(200, data)
 }
 
-func (g *ControlGateway) forwardHook(c *gin.Context, entry inboxEntry, input hookSettings) {
-	// A retry of an uncertain handoff always reuses the same durable PC request.
-	call := hookCall{Action: "conversation.create", RequestID: "inbox-" + entry.ID, Message: input.Message,
-		Cwd: input.project()}
-	if input.ThreadID == "" {
-		call.Title = entry.Title
-	} else {
-		call.Action = "conversation.append"
-		call.ThreadID = input.ThreadID
+func (g *ControlGateway) hookCommand(c *gin.Context, target commandTarget, call hookCall) platform.JSON {
+	data, status, code := g.sendHookCommand(c, target, call)
+	if code != "" {
+		hookFailure(c, status, code)
 	}
-	if !call.valid() {
-		hookFailure(c, 400, "invalid_request")
-		return
-	}
-	if call.Cwd == "" {
-		cwd, ok := g.entryProject(c, entry)
-		if !ok {
-			return
-		}
-		call.Cwd = cwd
-	}
-	data := g.hookCommand(c, commandTarget{owner: entry.OwnerID, id: entry.DeviceID}, call)
-	if data == nil {
-		return
-	}
-	thread, _ := data["threadId"].(string)
-	if (data["status"] != "sent" && data["status"] != "steered") || !hookIdentifier.MatchString(thread) ||
-		(input.ThreadID != "" && input.ThreadID != thread) {
-		hookFailure(c, 409, "unknown_outcome")
-		return
-	}
-	result := g.scopedHooks(c).Model(&inboxEntry{}).Where("id = ?", entry.ID).
-		Updates(map[string]any{"thread_id": thread, "handled": true})
-	if result.Error != nil || result.RowsAffected != 1 {
-		// The PC has accepted the message. A record-keeping failure is not a failed send.
-		hookFailure(c, 409, "unknown_outcome")
-		return
-	}
-	g.notifyHooks(entry.OwnerID, "")
-	c.JSON(200, data)
+	return data
 }
 
-func (g *ControlGateway) hookCommand(c *gin.Context, target commandTarget, call hookCall) platform.JSON {
+func (g *ControlGateway) sendHookCommand(c *gin.Context, target commandTarget, call hookCall) (platform.JSON, int, string) {
 	target.interactive, target.webhooks, target.readOnly = true, true, true
 	target.accountHooks = call.Action == "project.list" || call.Action == "project.check" ||
 		call.Cwd != "" && call.Action != "conversation.create"
 	data, err := g.requestCommand(c.Request.Context(), target, platform.JSON{"type": "webhook-call", "request": call})
 	if errors.Is(err, errInteractiveHostRequired) {
-		hookFailure(c, 503, "computer_unavailable")
-		return nil
+		return nil, 503, "computer_unavailable"
 	}
 	if err != nil || data == nil {
-		hookFailure(c, 504, "unknown_outcome")
-		return nil
+		return nil, 504, "unknown_outcome"
 	}
 	code, _ := data["error"].(string)
 	switch code {
 	case "":
-		return data
+		return data, 200, ""
 	case "request_conflict", "changed", "unknown_outcome", "project_mismatch":
-		hookFailure(c, 409, code)
+		return nil, 409, code
 	case "invalid_request":
-		hookFailure(c, 400, code)
+		return nil, 400, code
 	case "busy":
-		hookFailure(c, 429, code)
+		return nil, 429, code
 	default:
-		hookFailure(c, 503, "conversation_unavailable")
+		return nil, 503, "conversation_unavailable"
 	}
-	return nil
 }

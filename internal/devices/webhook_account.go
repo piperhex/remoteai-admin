@@ -67,6 +67,7 @@ func (g *ControlGateway) accountHookStatus(c *gin.Context, reply gin.H, hooks []
 		}
 	}
 	reply["computers"], reply["hooks"], reply["unboundHooks"] = computers, fixed, unbound
+	reply["forwardTargets"] = true
 	return true
 }
 
@@ -91,7 +92,7 @@ func (g *ControlGateway) hookMessages(c *gin.Context, before string) gin.H {
 		db = db.Where("(created_at, id) < (?, ?)", anchor.CreatedAt, anchor.ID)
 	}
 	var messages []inboxEntry
-	err := db.Select("id,device_id,hook_id,source,title,left(message,120) AS message,created_at,handled,thread_id").
+	err := db.Select("id,device_id,forward_device_id,hook_id,source,title,left(message,120) AS message,created_at,handled,thread_id").
 		Order("created_at DESC, id DESC").Limit(maxInbox + 1).Find(&messages).Error
 	if err != nil {
 		hookWriteError(c, err)
@@ -101,6 +102,9 @@ func (g *ControlGateway) hookMessages(c *gin.Context, before string) gin.H {
 	if len(messages) > maxInbox {
 		messages = messages[:maxInbox]
 		reply["nextCursor"] = messages[maxInbox-1].ID
+	}
+	for i := range messages {
+		messages[i].presentDestination()
 	}
 	reply["messages"] = messages
 	return reply
@@ -204,7 +208,7 @@ func (g *ControlGateway) listHookItems(c *gin.Context, device string, call hookC
 	}
 }
 
-// Resolve a handoff from the authenticated entry, never from a client-supplied routing target.
+// Legacy clients always use the delivery computer and its matching default project.
 // Deleting a hook keeps its old inbox messages available with no default project.
 func (g *ControlGateway) entryProject(c *gin.Context, entry inboxEntry) (string, bool) {
 	var hook deviceHook
@@ -230,6 +234,22 @@ func (g *ControlGateway) hookConversations(c *gin.Context, input hookSettings) {
 	var entry inboxEntry
 	if err := g.scopedHooks(c).Select("device_id,hook_id").Where("id = ?", input.ID).Take(&entry).Error; err != nil {
 		hookWriteError(c, err)
+		return
+	}
+	if input.Action == "targetConversations" {
+		call.Cwd = input.project()
+		if !call.valid() {
+			hookFailure(c, 400, "invalid_request")
+			return
+		}
+		if !g.checkHookDevice(c, input.DeviceID) {
+			return
+		}
+		target := commandTarget{owner: platform.User(c).ID, id: input.DeviceID}
+		if data := g.hookCommand(c, target, call); data != nil {
+			data["deviceId"], data["cwd"] = input.DeviceID, call.Cwd
+			c.JSON(200, data)
+		}
 		return
 	}
 	cwd, ok := g.entryProject(c, entry)

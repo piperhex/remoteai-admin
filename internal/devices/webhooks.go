@@ -48,17 +48,18 @@ type deviceHook struct {
 func (deviceHook) TableName() string { return "device_webhooks" }
 
 type inboxEntry struct {
-	ID        string    `json:"id"`
-	OwnerID   string    `json:"-"`
-	DeviceID  string    `json:"deviceId"`
-	HookID    string    `json:"hookId"`
-	Source    string    `json:"source"`
-	RequestID string    `json:"-"`
-	Title     string    `json:"title"`
-	Message   string    `json:"message,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
-	Handled   bool      `json:"handled"`
-	ThreadID  *string   `json:"threadId,omitempty"`
+	ID              string    `json:"id"`
+	OwnerID         string    `json:"-"`
+	DeviceID        string    `json:"deviceId"`
+	HookID          string    `json:"hookId"`
+	Source          string    `json:"source"`
+	RequestID       string    `json:"-"`
+	Title           string    `json:"title"`
+	Message         string    `json:"message,omitempty"`
+	CreatedAt       time.Time `json:"createdAt"`
+	Handled         bool      `json:"handled"`
+	ThreadID        *string   `json:"threadId,omitempty"`
+	ForwardDeviceID *string   `json:"forwardDeviceId,omitempty"`
 }
 
 func (inboxEntry) TableName() string { return "webhook_messages" }
