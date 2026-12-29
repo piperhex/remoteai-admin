@@ -68,19 +68,16 @@ HTTP 正常、出现 relay 候选、TURN Allocate 成功都不代表视频已经
 ICE 候选、实际视频解码、鼠标、键盘、画质设置、关闭和重新连接，分别检查 UDP、TCP、TLS。
 同时核对现有额度统计增加，以及配额耗尽后没有继续转发媒体。
 
-`TestUDPKeyframeSurvivesAnAccountingPause` 在计量暂停期间发送 256 个 1200 字节的媒体包，
-检查上传、下载的完整性、顺序、逐包计量和关闭后的缓冲释放。2026-10-10 的 Windows 本地复现中，
-旧下载循环仅转发 56/256 包，分离接收后为 256/256；这是受控突发测试，不能代替公网实机验证。
-
-本地隔离测试需要 Docker、Edge、Node 依赖和 Go；不会使用生产账号：
+在后端仓库根目录运行以下命令，验证收发、计量和缓冲释放。详见[中继计量规则](internal/mediarelay/METERING.md)。
 
 ```powershell
-$env:COTURN_INTEGRATION='1'
-go test ./internal/mediarelay -run TestCoturnBrowserVideoAndControls -v -count=1
-# 另测 Windows 原生发送器，需已准备视频运行库和 Rust 工具链：
-$env:COTURN_NATIVE_INTEGRATION='1'
-go test ./internal/mediarelay -run TestCoturnBrowserVideoAndControls -v -count=1
+go test ./internal/mediarelay -count=1
 ```
+
+跨端联调使用 `TestCoturnBrowserVideoAndControls`，需要 Docker、Go、Node.js、已安装依赖的
+Remote AI 主仓库和 Web 子模块，以及 Playwright 自带的 Chromium。将 `REMOTEAI_SOURCE`
+指向主仓库根目录，确认测试入口与 Web 的 Playwright 配置路径一致后，再设置 `COTURN_INTEGRATION=1`。
+测试 Windows 原生发送端还需要视频运行库、Rust 工具链和 `COTURN_NATIVE_INTEGRATION=1`。
 
 集成测试使用实际启动脚本及容器限制，公布不可路由的文档地址，验证双方强制中继时仍能互通。
 临时 TLS 证书只用于本机隔离环境；公网验证保持正常证书校验。生产必须使用有效证书及默认的内网目标禁令。
