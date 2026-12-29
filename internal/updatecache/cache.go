@@ -22,10 +22,21 @@ type cache struct {
 	mu         sync.RWMutex
 	records    map[string]record
 	versions   []string
+	latest     string
+	changed    func()
 	done       chan struct{}
 }
 
 func key(version, name string) string { return version + "/" + name }
+
+func (s *cache) latestVersion() any {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.latest == "" {
+		return nil
+	}
+	return s.latest
+}
 
 func (s *cache) run(ctx context.Context) {
 	defer close(s.done)
@@ -57,6 +68,13 @@ func (s *cache) refresh(ctx context.Context) error {
 	cancel()
 	if err != nil {
 		return err
+	}
+	s.mu.Lock()
+	changed := s.latest != versions[0].Tag
+	s.latest = versions[0].Tag
+	s.mu.Unlock()
+	if changed && s.changed != nil {
+		s.changed()
 	}
 	keep := map[string]bool{}
 	for _, version := range versions {

@@ -105,3 +105,34 @@ func TestAppUpdateRejectsExpiredSubscriberAuthentication(t *testing.T) {
 		t.Fatal("expired subscriber could send update commands")
 	}
 }
+
+func TestAppUpdateProgressOnlyReachesAuthorizedWatchers(t *testing.T) {
+	g := newControlGateway(nil)
+	host, viewer, old, expired, other := queuedPeer(), queuedPeer(), queuedPeer(), queuedPeer(), queuedPeer()
+	g.sockets["owner:pc"] = host
+	g.subscribers["owner"] = map[*peer]bool{viewer: true, old: true, expired: true}
+	g.subscribers["other"] = map[*peer]bool{other: true}
+	g.sessions[host] = controlSession{owner: "owner", device: "pc", kind: "device"}
+	for _, c := range []*peer{viewer, old, other} {
+		g.sessions[c] = controlSession{expires: time.Now().Add(time.Hour)}
+	}
+	g.updateWatches[expired], g.updateWatches[other] = "pc", "pc"
+	g.forwardAppUpdate(viewer, "owner", platform.JSON{"deviceId": "pc", "requestId": "get", "action": "status", "watch": true})
+	command := updateFrame(t, host)["commandId"].(string)
+	defer g.disconnectAppUpdates(viewer)
+	data := platform.JSON{"currentVersion": "1.0.0", "phase": "downloading", "progress": float64(45), "secret": "never"}
+	push := platform.JSON{"type": "app-update-progress", "deviceId": "fake", "data": data}
+	if err := g.receive(host, push, nil); err != nil {
+		t.Fatal(err)
+	}
+	frame := updateFrame(t, viewer)
+	if frame["deviceId"] != "pc" || frame["data"].(map[string]any)["secret"] != nil || g.updates[command].client != viewer {
+		t.Fatal("unsafe progress envelope or command completed by progress")
+	}
+	g.pushUpdateProgress(old, g.sessions[host], push)
+	data["progress"] = float64(120)
+	g.pushUpdateProgress(host, g.sessions[host], push)
+	if len(viewer.queue)+len(old.queue)+len(expired.queue)+len(other.queue) != 0 {
+		t.Fatal("progress delivered to an unrelated viewer, from an old host, or with invalid data")
+	}
+}

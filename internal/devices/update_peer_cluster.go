@@ -28,6 +28,7 @@ type updateEnvelope struct {
 // Redis holds expiring discovery and reservations; pub/sub carries only authenticated control messages.
 // A broker outage declines new lookups while existing direct transfers keep their grants.
 type updatePeerCluster struct {
+	watches   *updateWatchSet
 	redis     *redis.Client
 	instance  string
 	native    platform.JSON
@@ -49,6 +50,9 @@ func newUpdatePeerCluster(service *Service) *updatePeerCluster {
 	c := &updatePeerCluster{redis: service.deps.Redis, instance: uuid.NewString(), native: native,
 		endpoints: map[*peer]updateEndpoint{}}
 	c.ctx, c.stop = context.WithCancel(context.Background())
+	c.watches = newUpdateWatchSet(service, c.remotelyAvailable)
+	cancel := c.stop
+	c.stop = func() { cancel(); c.watches.stop() }
 	go c.listen()
 	return c
 }
@@ -65,10 +69,13 @@ func (c *updatePeerCluster) listen() {
 }
 
 func (c *updatePeerCluster) subscription() {
-	subscriber := c.redis.Subscribe(c.ctx, updateRedisPrefix+"node:"+c.instance)
+	topics := []string{updateRedisPrefix + "node:" + c.instance, updateAvailabilityTopic}
+	subscriber := c.redis.Subscribe(c.ctx, topics...)
 	defer subscriber.Close()
-	if _, err := subscriber.Receive(c.ctx); err != nil {
-		return
+	for range topics {
+		if _, err := subscriber.Receive(c.ctx); err != nil {
+			return
+		}
 	}
 	c.ready.Store(true)
 	defer c.ready.Store(false)
@@ -80,6 +87,13 @@ func (c *updatePeerCluster) subscription() {
 		case message, ok := <-channel:
 			if !ok {
 				return
+			}
+			if message.Channel == updateAvailabilityTopic {
+				var change availabilityChange
+				if len(message.Payload) <= 8192 && json.Unmarshal([]byte(message.Payload), &change) == nil {
+					c.watches.changed(change)
+				}
+				continue
 			}
 			var envelope updateEnvelope
 			if len(message.Payload) <= 32*1024 && json.Unmarshal([]byte(message.Payload), &envelope) == nil {
@@ -145,7 +159,7 @@ func (c *updatePeerCluster) receive(client *peer, session controlSession, messag
 			c.advertise(ctx, endpoint, message)
 		}
 	case "update-peer-find":
-		c.find(ctx, client, endpoint, message)
+		c.find(ctx, client, endpoint, message, session.expires)
 	case "update-peer-done":
 		id, _ := message["sessionId"].(string)
 		failed, _ := message["failed"].(bool)
@@ -175,7 +189,7 @@ func (c *updatePeerCluster) advertise(ctx context.Context, seed sharedUpdateSeed
 	}
 }
 
-func (c *updatePeerCluster) find(ctx context.Context, client *peer, receiver sharedUpdateSeed, message platform.JSON) {
+func (c *updatePeerCluster) find(ctx context.Context, client *peer, receiver sharedUpdateSeed, message platform.JSON, expires time.Time) {
 	request, _ := message["requestId"].(string)
 	artifact, _ := message["artifact"].(string)
 	if len(request) == 0 || len(request) > 80 {
@@ -183,11 +197,15 @@ func (c *updatePeerCluster) find(ctx context.Context, client *peer, receiver sha
 	}
 	unavailable := func() { client.send(platform.JSON{"type": "update-peer-unavailable", "requestId": request}, nil) }
 	if !validUpdateArtifact(artifact) || !c.ready.Load() {
+		c.watches.forget(client)
 		unavailable()
 		return
 	}
 	rateKey := updateRedisPrefix + "find:" + updateIdentity(receiver.Owner, receiver.Device)
 	allowed, err := c.redis.SetNX(ctx, rateKey, "1", updateFindInterval).Result()
+	if err == nil {
+		c.watch(ctx, client, receiver, expires, message, rateKey, allowed)
+	}
 	if err != nil || !allowed {
 		unavailable()
 		return
@@ -306,9 +324,11 @@ func (c *updatePeerCluster) finish(ctx context.Context, endpoint, id string, fai
 	message := platform.JSON{"type": "update-peer-cancel", "sessionId": id}
 	c.send(ctx, lease.Seed, message)
 	c.send(ctx, lease.Receiver, message)
+	c.publishAvailability(ctx, availabilityChange{Seed: lease.Seed, Released: lease.Receiver.Endpoint})
 }
 
 func (c *updatePeerCluster) disconnect(client *peer) {
+	c.watches.forget(client)
 	c.mu.Lock()
 	endpoint, exists := c.endpoints[client]
 	delete(c.endpoints, client)

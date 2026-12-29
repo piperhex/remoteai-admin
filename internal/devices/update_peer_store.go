@@ -137,6 +137,7 @@ func (c *updatePeerCluster) publishSeed(ctx context.Context, seed sharedUpdateSe
 		return err
 	}
 	pipe := c.redis.TxPipeline()
+	previous := pipe.MGet(ctx, updateRedisPrefix+"seed:"+seed.Endpoint)
 	pipe.Set(ctx, updateRedisPrefix+"seed:"+seed.Endpoint, data, updateSeedLifetime)
 	for _, artifact := range seed.Artifacts {
 		for _, key := range []string{updateRedisPrefix + "artifact:" + artifact,
@@ -147,6 +148,19 @@ func (c *updatePeerCluster) publishSeed(ctx context.Context, seed sharedUpdateSe
 		}
 	}
 	_, err = pipe.Exec(ctx)
+	if err == nil {
+		change := availabilityChange{Seed: seed}
+		if values := previous.Val(); len(values) == 1 {
+			var old sharedUpdateSeed
+			text, _ := values[0].(string)
+			if json.Unmarshal([]byte(text), &old) == nil && old.Generation == seed.Generation {
+				change.Previous = &old
+			}
+		}
+		if change.newSource() {
+			c.publishAvailability(ctx, change)
+		}
+	}
 	return err
 }
 

@@ -42,6 +42,8 @@ services:
           - /api/v1/webhooks
           - /device-switch
           - /device-chat
+          # Public topics and account JWT in the first WebSocket frame.
+          - /api/v1/client-updates
           # A scoped ticket is sent inside the first WebSocket frame, never in the URL.
           - /lounge/socket
           # Opaque device credential; authenticated by Go, not the account JWT plugin.

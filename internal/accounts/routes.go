@@ -11,6 +11,9 @@ func Register(router *gin.Engine, deps *platform.Dependencies) error {
 		return err
 	}
 	s := &service{deps: deps}
+	deps.Updates.Accounts = s.readUpdates
+	deps.Updates.Quotas = s.quotaUpdates
+	deps.Updates.OAuth = s.watchOAuth
 	s.registerModelCatalog(router)
 	s.registerHelpSettings(router)
 	s.registerAntigravitySettings(router)

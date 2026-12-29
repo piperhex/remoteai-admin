@@ -14,6 +14,7 @@ import (
 
 func Register(router *gin.Engine, deps *platform.Dependencies) error {
 	s := &service{deps: deps, dialMail: connect}
+	deps.Updates.Mailbox = s.unreadSnapshots
 	r := router.Group("/api/mailbox", func(c *gin.Context) { c.Header("Cache-Control", "no-store") }, deps.RequireAuth())
 	r.GET("/accounts", s.accounts)
 	r.GET("/unread", s.unread)

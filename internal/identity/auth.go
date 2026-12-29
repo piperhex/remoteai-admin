@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"context"
 	"errors"
 	"regexp"
 	"strconv"
@@ -72,6 +73,41 @@ func (s *service) authenticate(c *gin.Context) (*platform.Principal, error) {
 	return s.currentPrincipal(ctx, id)
 }
 
+// The upgrade route has no Kong JWT plugin. Require the same issuer and
+// lifetime as issueAccess and refuse refresh, service and other scoped tokens.
+func (s *service) authenticateUpdates(ctx context.Context, encoded string) (*platform.Principal, time.Time, string, error) {
+	claims, err := parseToken(encoded, s.secret())
+	if err != nil || claims["typ"] != nil || claims["iss"] != s.deps.Config.Get("KONG_JWT_KEY", "codex-switch") {
+		return nil, time.Time{}, "", platform.NewError(401, "Unauthorized")
+	}
+	expires, err := claims.GetExpirationTime()
+	id, _ := claims.GetSubject()
+	session := sessionID(claims)
+	if err != nil || expires == nil || id == "" || claims["sid"] != nil && session == "" {
+		return nil, time.Time{}, "", platform.NewError(401, "Unauthorized")
+	}
+	user, err := s.currentPrincipal(ctx, id)
+	return user, expires.Time, session, err
+}
+
+// This opaque identifier is independent of both token bytes and the refresh
+// row ID. Only verified claims can supply it. Legacy tokens have no sid.
+func sessionID(claims jwt.MapClaims) string {
+	value, _ := claims["sid"].(string)
+	if len(value) != 36 || uuid.Validate(value) != nil {
+		return ""
+	}
+	return value
+}
+
+func (s *service) refreshSession(encoded, owner string) string {
+	claims, err := parseToken(encoded, s.refreshSecret())
+	if err != nil || claims["typ"] != "refresh" || claims["sub"] != owner {
+		return ""
+	}
+	return sessionID(claims)
+}
+
 var lifetimePattern = regexp.MustCompile(
 	`(?i)^(-?(?:\d+)?\.?\d+) *(milliseconds?|msecs?|ms|seconds?|secs?|s|minutes?|mins?|m|` +
 		`hours?|hrs?|h|days?|d|weeks?|w|years?|yrs?|y)?$`,
@@ -104,7 +140,7 @@ func accessLifetime(value string) (time.Duration, error) {
 	}
 	return time.Duration(amount * multiplier), nil
 }
-func (s *service) issueAccess(db *gorm.DB, u *user) (gin.H, error) {
+func (s *service) issueAccess(db *gorm.DB, u *user, session string) (gin.H, error) {
 	principal, err := principal(db, u)
 	if err != nil {
 		return nil, err
@@ -119,11 +155,20 @@ func (s *service) issueAccess(db *gorm.DB, u *user) (gin.H, error) {
 			"KONG_JWT_KEY",
 			"codex-switch",
 		), "iat": issued, "exp": issued + int64(lifetime/time.Second)}
+	if session != "" {
+		claims["sid"] = session
+	}
 	encoded, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(s.secret()))
 	return gin.H{"accessToken": encoded, "user": principal}, err
 }
 func (s *service) issueTokens(db *gorm.DB, u *user) (gin.H, error) {
-	result, err := s.issueAccess(db, u)
+	return s.rotateTokens(db, u, "")
+}
+func (s *service) rotateTokens(db *gorm.DB, u *user, session string) (gin.H, error) {
+	if session == "" {
+		session = uuid.NewString()
+	}
+	result, err := s.issueAccess(db, u, session)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +182,7 @@ func (s *service) issueTokens(db *gorm.DB, u *user) (gin.H, error) {
 		ExpiresAt: now().Add(time.Duration(seconds) * time.Second),
 	}
 	issued := time.Now().Unix()
-	claims := jwt.MapClaims{"sub": u.ID, "tokenId": token.ID, "typ": "refresh", "iat": issued, "exp": issued + seconds}
+	claims := jwt.MapClaims{"sub": u.ID, "tokenId": token.ID, "typ": "refresh", "iat": issued, "exp": issued + seconds, "sid": session}
 	encoded, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(s.refreshSecret()))
 	if err != nil {
 		return nil, err
@@ -305,7 +350,7 @@ func (s *service) refresh(c *gin.Context) (interface{}, error) {
 			result, e = s.recoverRefresh(c, tx, refreshRecovery{request.RefreshToken, token, &u})
 			return e
 		}
-		result, e = s.issueTokens(tx, &u)
+		result, e = s.rotateTokens(tx, &u, sessionID(claims))
 		if e != nil {
 			return e
 		}
@@ -322,6 +367,7 @@ func (s *service) logout(c *gin.Context) (interface{}, error) {
 	if err := bind(c, &request); err != nil {
 		return nil, err
 	}
+	var owner, session string
 	err := s.deps.DB.Transaction(func(tx *gorm.DB) error {
 		var token refreshToken
 		e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -341,18 +387,23 @@ func (s *service) logout(c *gin.Context) (interface{}, error) {
 				return e
 			}
 		}
-		e = tx.Model(&refreshToken{}).Where(`"tokenHash" = ? AND "revokedAt" IS NULL`, hash(request.RefreshToken)).
-			Update("revokedAt", now()).Error
-		if e != nil {
-			return e
-		}
+		active := request.RefreshToken
 		if replacement != "" {
-			return tx.Model(&refreshToken{}).
-				Where(`"userId" = ? AND "tokenHash" = ? AND "revokedAt" IS NULL`, token.UserID, hash(replacement)).
-				Update("revokedAt", now()).
-				Error
+			active = replacement
 		}
-		return nil
+		result := tx.Model(&refreshToken{}).
+			Where(`"userId" = ? AND "tokenHash" = ? AND "revokedAt" IS NULL`, token.UserID, hash(active)).
+			Update("revokedAt", now())
+		if result.Error == nil && result.RowsAffected == 1 {
+			owner, session = token.UserID, s.refreshSession(active, token.UserID)
+		}
+		return result.Error
 	})
+	if err == nil && session != "" && s.deps.Updates.RevokeSession != nil {
+		lifetime, e := accessLifetime(s.deps.Config.Get("JWT_ACCESS_EXPIRES", "15m"))
+		if e == nil && lifetime > 0 {
+			s.deps.Updates.RevokeSession(owner, session, lifetime)
+		}
+	}
 	return ok(), err
 }

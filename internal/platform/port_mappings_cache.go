@@ -13,6 +13,7 @@ func PortMappingsCacheKey(owner, device string) string {
 
 // InvalidatePortMappings fences older reads after configuration writes and cascading device/user deletes.
 func InvalidatePortMappings(deps *Dependencies, owner string, devices ...string) {
+	defer deps.Updates.Notify(owner, "port-mappings")
 	keys := make([]string, 0, len(devices))
 	for _, device := range devices {
 		keys = append(keys, PortMappingsCacheKey(owner, device))

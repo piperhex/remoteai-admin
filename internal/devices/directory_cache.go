@@ -15,8 +15,8 @@ type directoryRecord struct {
 	CreatedAt, UpdatedAt time.Time
 }
 
-func (s *Service) cachedDirectory(owner string) ([]Device, error) {
-	ctx, cancel := platform.DatabaseContext(context.Background())
+func (s *Service) cachedDirectory(ctx context.Context, owner string) ([]Device, error) {
+	ctx, cancel := platform.DatabaseContext(ctx)
 	defer cancel()
 	records, err := readcache.Load(ctx, readcache.Options{Client: s.deps.Redis,
 		Key: platform.DeviceDirectoryCacheKey(owner), Lifetime: 30 * time.Second},

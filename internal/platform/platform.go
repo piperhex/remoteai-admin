@@ -43,6 +43,7 @@ type Principal struct {
 }
 
 type Dependencies struct {
+	Updates                    ClientUpdates
 	LoungeIdentity             func(string) (string, time.Time, error)
 	LoungeAttachment           func(string, string) (string, string, string, error)
 	LoungeImage                func(string, string) (LoungeImage, error)

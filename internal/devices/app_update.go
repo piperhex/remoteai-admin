@@ -49,6 +49,9 @@ func (g *ControlGateway) forwardAppUpdate(client *peer, owner string, message pl
 		sendAppUpdateResult(client, request, nil, "电脑已离线，请打开电脑端后重试。")
 		return
 	}
+	if watch, _ := message["watch"].(bool); watch {
+		g.updateWatches[client] = id
+	}
 	count := 0
 	for _, pending := range g.updates {
 		if pending.client == client {
@@ -101,6 +104,7 @@ func (g *ControlGateway) expireAppUpdate(command string) {
 
 // Called with the gateway lock held; replies are tied to the exact authenticated socket.
 func (g *ControlGateway) disconnectAppUpdates(client *peer) {
+	delete(g.updateWatches, client)
 	for command, pending := range g.updates {
 		if pending.client != client && pending.desktop != client {
 			continue
@@ -111,6 +115,48 @@ func (g *ControlGateway) disconnectAppUpdates(client *peer) {
 			sendAppUpdateResult(pending.client, pending.request, nil, "连接已断开，请重新连接后查看结果。")
 		}
 	}
+}
+
+// A progress push cannot complete an outstanding command. Only the current authenticated host
+// can update the matching device, and only viewers opting in with a validated command receive it.
+func (g *ControlGateway) pushUpdateProgress(client *peer, session controlSession, message platform.JSON) {
+	data, ok := message["data"].(platform.JSON)
+	if !ok || !validUpdateProgress(data) {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.sockets[session.owner+":"+session.device] != client || client.closed.Load() {
+		return
+	}
+	status := platform.JSON{}
+	for _, key := range []string{"currentVersion", "latestVersion", "phase", "progress", "notes", "error"} {
+		status[key] = data[key]
+	}
+	for viewer := range g.subscribers[session.owner] {
+		if g.updateWatches[viewer] != session.device || !time.Now().Before(g.sessions[viewer].expires) {
+			continue
+		}
+		viewer.send(platform.JSON{"type": "app-update-progress", "deviceId": session.device, "data": status}, nil)
+	}
+}
+
+func validUpdateProgress(data platform.JSON) bool {
+	switch data["phase"] {
+	case "idle", "checking", "available", "downloading", "installing", "error":
+	default:
+		return false
+	}
+	for key, limit := range map[string]int{"currentVersion": 80, "latestVersion": 80, "notes": 48000, "error": 1024} {
+		if data[key] == nil && key != "currentVersion" {
+			continue
+		}
+		if value, ok := data[key].(string); !ok || len(value) > limit {
+			return false
+		}
+	}
+	progress, ok := data["progress"].(float64)
+	return data["progress"] == nil || (ok && progress >= 0 && progress <= 100)
 }
 
 func sendAppUpdateResult(client *peer, request string, data interface{}, detail string) {

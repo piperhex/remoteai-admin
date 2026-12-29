@@ -1,6 +1,7 @@
 package devices
 
 import (
+	"context"
 	"errors"
 	"net/netip"
 	"strings"
@@ -37,7 +38,7 @@ func (Device) TableName() string { return "remote_devices" }
 type Service struct{ deps *platform.Dependencies }
 
 func (s *Service) list(owner string) ([]Device, error) {
-	return s.cachedDirectory(owner)
+	return s.cachedDirectory(context.Background(), owner)
 }
 
 func (s *Service) owned(owner, id string) (*Device, error) {
@@ -90,11 +91,15 @@ func (s *Service) register(owner string, input platform.JSON) (*Device, error) {
 	if version != "" {
 		device.AppVersion = &version
 	}
+	active := device.ActiveAccountID
 	mergeDeviceState(device, input)
 	device.LastSeenAt = time.Now().UTC().Truncate(time.Millisecond)
 	err = s.deps.DB.Save(device).Error
 	if err == nil {
 		platform.InvalidateDeviceDirectory(s.deps, owner)
+		if device.ActiveAccountID != nil && (active == nil || *active != *device.ActiveAccountID) {
+			s.deps.Updates.Notify(owner, "accounts")
+		}
 	}
 	return device, err
 }

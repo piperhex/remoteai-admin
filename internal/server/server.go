@@ -9,6 +9,7 @@ import (
 	"github.com/piperhex/remoteai-admin/internal/accounts"
 	"github.com/piperhex/remoteai-admin/internal/browserextensions"
 	"github.com/piperhex/remoteai-admin/internal/browserhome"
+	"github.com/piperhex/remoteai-admin/internal/clientupdates"
 	"github.com/piperhex/remoteai-admin/internal/content"
 	"github.com/piperhex/remoteai-admin/internal/devices"
 	"github.com/piperhex/remoteai-admin/internal/filesharing"
@@ -40,7 +41,8 @@ func New(deps *platform.Dependencies) (*gin.Engine, *devices.Runtime, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	router.Use(contract.Middleware(deps))
+	updates := clientupdates.New(deps)
+	router.Use(contract.Middleware(deps), updates.AfterWrite)
 	registrations := []func(*gin.Engine, *platform.Dependencies) error{
 		identity.Register, accounts.Register, content.Register, sshprofiles.Register, providermarket.Register,
 		browserhome.Register, browserextensions.Register, filesharing.Register, mailbox.Register,
@@ -54,6 +56,7 @@ func New(deps *platform.Dependencies) (*gin.Engine, *devices.Runtime, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	updates.Register(router)
 	staticRoutes(router, deps.Config.Get("PUBLIC_DIR", "public"))
 	if err := checkRoutes(router, contract); err != nil {
 		runtime.Close()

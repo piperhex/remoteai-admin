@@ -42,6 +42,7 @@ type updateTransfer struct {
 // Only opaque artifact identifiers and short-lived connection grants cross accounts.
 // Neither update metadata nor package bytes are accepted or relayed here.
 type updatePeerTracker struct {
+	watches     *updateWatchSet
 	native      platform.JSON
 	seeds       map[*peer]updateSeed
 	transfers   map[string]updateTransfer
@@ -64,6 +65,12 @@ func newUpdatePeerTracker(service *Service) *updatePeerTracker {
 
 func (g *ControlGateway) receiveUpdatePeer(client *peer, session controlSession, message platform.JSON) {
 	if !g.applyUpdateSharingPolicy(client, message) {
+		if message["type"] == "update-peer-find" {
+			g.updatePeers.watches.forget(client)
+			if g.updateCluster != nil {
+				g.updateCluster.watches.forget(client)
+			}
+		}
 		return
 	}
 	g.mu.Lock()
@@ -89,14 +96,26 @@ func (g *ControlGateway) receiveUpdatePeer(client *peer, session controlSession,
 	switch message["type"] {
 	case "update-peer-advertise":
 		if device {
+			previous, existed := t.seeds[client]
 			t.advertise(client, message, session.owner)
 			if seed, ok := t.seeds[client]; ok {
 				seed.key = key
 				t.seeds[client] = seed
+				change := availabilityChange{Seed: localSeed(seed)}
+				if existed && time.Now().Before(previous.expires) {
+					old := localSeed(previous)
+					change.Previous = &old
+				}
+				if change.newSource() {
+					t.watches.changed(change)
+				}
 			}
 		}
 	case "update-peer-find":
+		limited := time.Since(t.accountFind[key]) < updateFindInterval
 		t.find(client, message, session.owner, key)
+		t.watches.register(client, sharedUpdateSeed{Endpoint: key, Owner: session.owner, Device: session.device}, session.expires,
+			message, t.accountFind[key].Add(updateFindInterval), limited)
 	case "update-peer-done":
 		id, _ := message["sessionId"].(string)
 		if transfer, ok := t.transfers[id]; ok && (transfer.seed == client || transfer.receiver == client) {
@@ -318,6 +337,7 @@ func (t *updatePeerTracker) prune(now time.Time) {
 }
 
 func (t *updatePeerTracker) disconnect(client *peer) {
+	t.watches.forget(client)
 	delete(t.seeds, client)
 	delete(t.lastFind, client)
 	for id, transfer := range t.transfers {
@@ -347,4 +367,5 @@ func (t *updatePeerTracker) finish(id string, transfer updateTransfer) {
 	message := platform.JSON{"type": "update-peer-cancel", "sessionId": id}
 	transfer.seed.send(message, nil)
 	transfer.receiver.send(message, nil)
+	t.watches.changed(availabilityChange{Seed: localSeed(t.seeds[transfer.seed]), Released: transfer.receiverKey})
 }

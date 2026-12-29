@@ -14,4 +14,5 @@ func InvalidateDeviceDirectory(deps *Dependencies, owner string) {
 	if err := readcache.Invalidate(context.Background(), deps.Redis, DeviceDirectoryCacheKey(owner)); err != nil {
 		slog.Warn("device directory cache invalidation failed", "error", err)
 	}
+	deps.Updates.Notify(owner, "devices")
 }

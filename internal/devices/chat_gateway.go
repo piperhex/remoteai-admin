@@ -332,6 +332,8 @@ func sendChatPolicy(client *peer, policy map[string]interface{}) {
 }
 
 type Runtime struct {
+	stopUsageStream   func()
+	stopClientUpdates func()
 	stopAccountEvents func()
 	stopLounge        func()
 	stopPush          func()
@@ -341,6 +343,18 @@ type Runtime struct {
 }
 
 func (runtime *Runtime) Close() error {
+	if runtime.control.updatePeers != nil && runtime.control.updatePeers.watches != nil {
+		runtime.control.updatePeers.watches.stop()
+	}
+	if runtime.control.updateCluster != nil {
+		runtime.control.updateCluster.stop()
+	}
+	if runtime.stopClientUpdates != nil {
+		runtime.stopClientUpdates()
+	}
+	if runtime.stopUsageStream != nil {
+		runtime.stopUsageStream()
+	}
 	if runtime.stopAccountEvents != nil {
 		runtime.stopAccountEvents()
 	}

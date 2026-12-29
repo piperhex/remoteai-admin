@@ -1,5 +1,8 @@
 # Mailbox folder discovery and connection reuse
 
+New clients subscribe to the [mailbox topic](client-updates.md#account-topics) for unread counts,
+versions and optional arrival cursors. The following HTTP contracts remain available for older clients.
+
 The existing authenticated mailbox routes retain their v1 request and response contracts.
 Deploy the compatible server before enabling client optimizations. No data migration or new route is required.
 

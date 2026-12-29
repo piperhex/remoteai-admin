@@ -12,6 +12,10 @@ func presentNotification(item AppNotification) gin.H {
 		"enabled": item.Enabled, "publishedAt": iso(item.PublishedAt), "updatedAt": iso(item.UpdatedAt)}
 }
 func (s *service) listNotifications(c *gin.Context, public bool) {
+	result, err := s.notifications(public)
+	platform.Respond(c, result, err)
+}
+func (s *service) notifications(public bool) ([]gin.H, error) {
 	query := s.deps.DB.Order(`"publishedAt" DESC, "createdAt" DESC`).Limit(100)
 	if public {
 		query = query.Where("enabled = ?", true).Limit(20)
@@ -22,7 +26,7 @@ func (s *service) listNotifications(c *gin.Context, public bool) {
 	for _, item := range items {
 		result = append(result, presentNotification(item))
 	}
-	platform.Respond(c, result, err)
+	return result, err
 }
 func (s *service) listPublicNotifications(c *gin.Context) { s.listNotifications(c, true) }
 func (s *service) listAdminNotifications(c *gin.Context)  { s.listNotifications(c, false) }
@@ -101,6 +105,10 @@ func presentFAQ(item AppFaq) gin.H {
 		"createdAt": iso(item.CreatedAt), "updatedAt": iso(item.UpdatedAt)}
 }
 func (s *service) listFAQs(c *gin.Context, public bool) {
+	result, err := s.faqs(public)
+	platform.Respond(c, result, err)
+}
+func (s *service) faqs(public bool) ([]gin.H, error) {
 	query := s.deps.DB.Order(`"sortOrder" ASC, "createdAt" ASC`)
 	if public {
 		query = query.Where("enabled = ?", true)
@@ -111,7 +119,7 @@ func (s *service) listFAQs(c *gin.Context, public bool) {
 	for _, item := range items {
 		result = append(result, presentFAQ(item))
 	}
-	platform.Respond(c, result, err)
+	return result, err
 }
 func (s *service) listPublicFAQs(c *gin.Context) { s.listFAQs(c, true) }
 func (s *service) listAdminFAQs(c *gin.Context)  { s.listFAQs(c, false) }

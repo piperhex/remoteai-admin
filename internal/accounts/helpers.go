@@ -159,6 +159,11 @@ func stringsOf(v interface{}) []string {
 	return values
 }
 func (s *service) invalidate(owner string, providers bool) error {
+	if providers {
+		defer s.deps.Updates.Notify(owner, "providers")
+	} else {
+		defer s.deps.Updates.Notify(owner, "accounts")
+	}
 	if s.deps.Redis == nil {
 		return nil
 	}

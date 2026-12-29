@@ -49,10 +49,12 @@ type ControlGateway struct {
 	subscribers          map[string]map[*peer]bool
 	pending              map[string]pendingCommand
 	updates              map[string]pendingAppUpdate
+	updateWatches        map[*peer]string
 	commands             map[string]pendingRemoteCommand
 	commandPolicyMu      sync.Mutex
 	commandLimit         atomic.Int64
 	accountUsage         map[string]pendingAccountUsage
+	usageStream          *usageStream
 	updatePeers          *updatePeerTracker
 	updateCluster        *updatePeerCluster
 	webhookLimits        webhookLimits
@@ -64,8 +66,10 @@ func newControlGateway(service *Service) *ControlGateway {
 		sessions: map[*peer]controlSession{}, sockets: map[string]*peer{},
 		subscribers: map[string]map[*peer]bool{}, pending: map[string]pendingCommand{},
 		updates: map[string]pendingAppUpdate{}, commands: map[string]pendingRemoteCommand{},
-		accountUsage: map[string]pendingAccountUsage{},
-		updatePeers:  newUpdatePeerTracker(service), updateCluster: newUpdatePeerCluster(service)}
+		updateWatches: map[*peer]string{},
+		accountUsage:  map[string]pendingAccountUsage{},
+		updatePeers:   newUpdatePeerTracker(service), updateCluster: newUpdatePeerCluster(service)}
+	gateway.updatePeers.watches = newUpdateWatchSet(service, gateway.locallyAvailable)
 	if service != nil && service.deps != nil {
 		gateway.refreshRemoteCommandPolicy()
 		service.deps.RemoteCommandPolicyChanged = gateway.refreshRemoteCommandPolicy
@@ -138,6 +142,10 @@ func (g *ControlGateway) receive(client *peer, message platform.JSON, timer *tim
 	}
 	if session.kind == "device" && message["type"] == "app-update-result" {
 		g.receiveAppUpdate(client, session, message)
+		return nil
+	}
+	if session.kind == "device" && message["type"] == "app-update-progress" {
+		g.pushUpdateProgress(client, session, message)
 		return nil
 	}
 	if session.kind == "subscriber" && message["type"] == "remote-command" {
@@ -229,7 +237,7 @@ func (g *ControlGateway) authenticateDevice(client *peer, message platform.JSON,
 		client.close(4008, "Interactive host is active")
 		return nil
 	}
-	g.sessions[client] = controlSession{owner: owner, device: id, kind: "device",
+	g.sessions[client] = controlSession{owner: owner, device: id, kind: "device", expires: expires,
 		accountAuthSync: hasAccountAuthSync(message), webhooks: acceptsWebhooks(client, message),
 		accountHooks: acceptsAccountHooks(message)}
 	g.sockets[owner+":"+id] = client
@@ -241,6 +249,10 @@ func (g *ControlGateway) authenticateDevice(client *peer, message platform.JSON,
 		previous.close(4000, "Replaced by a newer connection")
 	}
 	client.send(platform.JSON{"type": "authenticated", "deviceId": id}, nil)
+	if g.usageStream != nil {
+		g.usageStream.presence(owner, id, true)
+	}
+	g.service.deps.Updates.Notify(owner, "devices", "account-usage")
 	g.broadcast(owner, platform.JSON{"type": "device-online", "device": deviceStatus{*device, true}})
 	return nil
 }
@@ -367,8 +379,12 @@ func (g *ControlGateway) disconnect(client *peer) {
 	if !wasCurrent {
 		return
 	}
+	if g.usageStream != nil {
+		g.usageStream.presence(session.owner, session.device, false)
+	}
 	if err := g.service.touch(session.owner, session.device); err != nil {
 		slog.Warn("device last seen update failed", "error", err)
+		g.service.deps.Updates.Notify(session.owner, "devices")
 	}
 	g.broadcast(session.owner, platform.JSON{"type": "device-offline", "deviceId": session.device,
 		"lastSeenAt": time.Now().UTC()})
@@ -380,7 +396,11 @@ type deviceStatus struct {
 }
 
 func (g *ControlGateway) statuses(owner string) ([]deviceStatus, error) {
-	devices, err := g.service.list(owner)
+	return g.statusesContext(context.Background(), owner)
+}
+
+func (g *ControlGateway) statusesContext(ctx context.Context, owner string) ([]deviceStatus, error) {
+	devices, err := g.service.cachedDirectory(ctx, owner)
 	result := make([]deviceStatus, 0, len(devices))
 	for _, device := range devices {
 		if device.Capabilities == nil {

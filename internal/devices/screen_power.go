@@ -52,19 +52,26 @@ func (g *ControlGateway) screenPowerStatus(c *gin.Context) {
 		platform.Respond(c, nil, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), screenPowerStatusTimeout)
-	defer cancel()
-	data, err := g.requestCommand(ctx, target, platform.JSON{"type": screenPowerStatusCapability})
+	state, err := g.readScreenState(c.Request.Context(), target)
 	if err != nil {
 		screenPowerFailed(c, err)
 		return
 	}
+	c.JSON(200, gin.H{"state": state})
+}
+
+func (g *ControlGateway) readScreenState(parent context.Context, target commandTarget) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, screenPowerStatusTimeout)
+	defer cancel()
+	data, err := g.requestCommand(ctx, target, platform.JSON{"type": screenPowerStatusCapability})
+	if err != nil {
+		return "", err
+	}
 	state, _ := data["state"].(string)
 	if !validScreenPowerAction(state) {
-		platform.Fail(c, 409, "client.deviceScreen.failed")
-		return
+		return "", errors.New("invalid screen state")
 	}
-	c.JSON(200, gin.H{"state": state})
+	return state, nil
 }
 
 func (g *ControlGateway) checkScreenPowerTarget(target commandTarget) error {

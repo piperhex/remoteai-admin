@@ -132,6 +132,8 @@ func (s *service) refreshSecret() string {
 func Register(router *gin.Engine, deps *platform.Dependencies) error {
 	s := &service{deps}
 	deps.Authenticate = s.authenticate
+	deps.Updates.Authenticate = s.authenticateUpdates
+	deps.Updates.Principal = s.currentPrincipal
 	s.registerAuth(router)
 	s.registerRBAC(router)
 	s.registerUsers(router)

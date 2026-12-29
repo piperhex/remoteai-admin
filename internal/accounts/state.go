@@ -127,7 +127,7 @@ func (s *service) list(owner, device string, editable bool) (interface{}, error)
 		row := struct {
 			ActiveAccountID string `gorm:"column:activeAccountId"`
 		}{}
-		err = s.deps.DB.Table("remote_devices").
+		err := s.deps.DB.Table("remote_devices").
 			Where(`"ownerId" = ? AND "deviceId" = ?`, owner, device).
 			Limit(1).
 			Find(&row).
@@ -137,13 +137,17 @@ func (s *service) list(owner, device string, editable bool) (interface{}, error)
 		}
 		activeID = row.ActiveAccountID
 	}
+	return presentList(result, activeID, useDevice, editable), nil
+}
+
+func presentList(result object, activeID string, useDevice, editable bool) object {
 	for _, row := range result["accounts"].([]object) {
 		row["metadataEditable"] = row["official"] != true || editable
 		if useDevice {
 			row["active"] = row["id"] == activeID
 		}
 	}
-	return result, nil
+	return result
 }
 
 func mobile(row object) object {
@@ -160,6 +164,10 @@ func (s *service) summary(owner string, editable, web bool) (interface{}, error)
 	if err != nil {
 		return nil, err
 	}
+	return presentSummary(result, editable, web), nil
+}
+
+func presentSummary(result object, editable, web bool) object {
 	items := []object{}
 	for _, row := range result["accounts"].([]object) {
 		if web {
@@ -177,7 +185,7 @@ func (s *service) summary(owner string, editable, web bool) (interface{}, error)
 		row["metadataEditable"] = row["official"] != true || editable
 		items = append(items, mobile(row))
 	}
-	return object{"accounts": items}, nil
+	return object{"accounts": items}
 }
 
 func (s *service) effectiveByID(owner, id string) (object, error) {

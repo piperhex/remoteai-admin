@@ -21,6 +21,12 @@ const maxConcurrentDownloads = 16
 
 // Register serves only already cached official assets. Public requests cannot trigger fetches or choose upstream URLs.
 func Register(router *gin.Engine, config platform.Config) func() {
+	return RegisterWithUpdates(router, config, &platform.ClientUpdates{})
+}
+
+// RegisterWithUpdates reuses the scheduled caches when enabled. An active
+// subscription can trigger metadata reads only, never package downloads.
+func RegisterWithUpdates(router *gin.Engine, config platform.Config, updates *platform.ClientUpdates) func() {
 	ctx, cancel := context.WithCancel(context.Background())
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if proxy, err := url.Parse(config.Get("UPDATE_CACHE_PROXY", "")); err == nil && proxy.Host != "" {
@@ -32,16 +38,26 @@ func Register(router *gin.Engine, config platform.Config) func() {
 		nativeRoot = filepath.Join(root, "native")
 	}
 	client := &http.Client{Transport: transport, Timeout: 20 * time.Minute}
-	desktop := startCache(ctx, root, releaseAPI, client)
-	native := startCache(ctx, nativeRoot, nativeReleaseAPI, client)
+	changed := func() { updates.Notify("", "releases") }
+	desktop := startCache(ctx, root, releaseAPI, client, changed)
+	native := startCache(ctx, nativeRoot, nativeReleaseAPI, client, changed)
+	hints := releaseHints{client: &http.Client{Transport: transport, Timeout: 15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, changed: changed}
+	updates.Releases = func() platform.JSON { return hints.snapshot(ctx, desktop, native) }
 	desktop.registerRoutes(router)
 	native.registerRoutesAt(router, "/native-update-packages")
-	return func() { cancel(); <-desktop.done; <-native.done; transport.CloseIdleConnections() }
+	return func() {
+		cancel()
+		hints.wait()
+		<-desktop.done
+		<-native.done
+		transport.CloseIdleConnections()
+	}
 }
 
-func startCache(ctx context.Context, root, catalogURL string, client *http.Client) *cache {
+func startCache(ctx context.Context, root, catalogURL string, client *http.Client, changed func()) *cache {
 	s := &cache{root: root, catalogURL: catalogURL, client: client,
-		records: map[string]record{}, done: make(chan struct{})}
+		records: map[string]record{}, done: make(chan struct{}), changed: changed}
 	if root != "" {
 		go s.run(ctx)
 	} else {

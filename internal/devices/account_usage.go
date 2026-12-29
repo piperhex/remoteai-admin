@@ -10,9 +10,10 @@ import (
 const accountUsageTimeout = 3 * time.Minute
 
 type pendingAccountUsage struct {
-	owner, device, request, account string
-	client, desktop                 *peer
-	timer                           *time.Timer
+	owner, device, account string
+	desktop                *peer
+	timer                  *time.Timer
+	complete               func(any, string)
 }
 
 func validAccountUsage(message platform.JSON) bool {
@@ -50,11 +51,17 @@ func (g *ControlGateway) requestAccountUsage(client *peer, session controlSessio
 func (g *ControlGateway) forwardAccountUsage(client *peer, owner string, message platform.JSON) {
 	id, request := message["deviceId"].(string), message["requestId"].(string)
 	account := message["accountId"].(string)
+	g.enqueueUsage(owner, id, account, message["action"], func(data any, detail string) {
+		sendAccountUsageResult(client, request, data, detail)
+	})
+}
+
+func (g *ControlGateway) enqueueUsage(owner, id, account string, action any, complete func(any, string)) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	desktop := g.sockets[owner+":"+id]
 	if desktop == nil || desktop.closed.Load() {
-		sendAccountUsageResult(client, request, nil, "电脑已离线，请打开电脑端后重试。")
+		complete(nil, "电脑已离线，请打开电脑端后重试。")
 		return
 	}
 	count := 0
@@ -64,19 +71,19 @@ func (g *ControlGateway) forwardAccountUsage(client *peer, owner string, message
 		}
 		count++
 		if pending.account == account {
-			sendAccountUsageResult(client, request, nil, "这个账号正在处理用量，请稍候。")
+			complete(nil, "这个账号正在处理用量，请稍候。")
 			return
 		}
 	}
 	if count >= 4 {
-		sendAccountUsageResult(client, request, nil, "电脑正在处理其他账号，请稍后重试。")
+		complete(nil, "电脑正在处理其他账号，请稍后重试。")
 		return
 	}
 	command := uuid.NewString()
 	timer := time.AfterFunc(accountUsageTimeout, func() { g.expireAccountUsage(command) })
-	g.accountUsage[command] = pendingAccountUsage{owner, id, request, account, client, desktop, timer}
+	g.accountUsage[command] = pendingAccountUsage{owner, id, account, desktop, timer, complete}
 	desktop.send(platform.JSON{"type": "account-usage", "commandId": command,
-		"accountId": account, "action": message["action"]}, nil)
+		"accountId": account, "action": action}, nil)
 }
 
 func (g *ControlGateway) receiveAccountUsage(client *peer, session controlSession, message platform.JSON) {
@@ -90,7 +97,7 @@ func (g *ControlGateway) receiveAccountUsage(client *peer, session controlSessio
 	delete(g.accountUsage, command)
 	pending.timer.Stop()
 	// The PC sends only a usage summary, never account credentials or private details.
-	sendAccountUsageResult(pending.client, pending.request, message["data"], "")
+	pending.complete(message["data"], "")
 }
 
 func (g *ControlGateway) expireAccountUsage(command string) {
@@ -101,7 +108,7 @@ func (g *ControlGateway) expireAccountUsage(command string) {
 		return
 	}
 	delete(g.accountUsage, command)
-	sendAccountUsageResult(pending.client, pending.request, nil,
+	pending.complete(nil,
 		"电脑暂未确认结果，请先刷新用量，避免重复消耗。")
 }
 
@@ -113,7 +120,7 @@ func (g *ControlGateway) disconnectAccountUsage(client *peer) {
 		}
 		delete(g.accountUsage, command)
 		pending.timer.Stop()
-		sendAccountUsageResult(pending.client, pending.request, nil,
+		pending.complete(nil,
 			"连接已断开，请先刷新用量，避免重复消耗。")
 	}
 }

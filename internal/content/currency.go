@@ -1,6 +1,7 @@
 package content
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -43,8 +44,10 @@ func (currencySettings) TableName() string { return "currency_settings" }
 
 type currencyCache struct {
 	sync.Mutex
+	refresh   sync.Mutex
 	Rates     []currencyRate
 	ExpiresAt time.Time
+	Revision  time.Time
 }
 
 func (s *service) currencySetting() (currencySettings, error) {
@@ -159,37 +162,46 @@ func (s *service) applyCurrencyKey(item *currencySettings, input currencyUpdateI
 	return nil
 }
 func (s *service) publicCurrencyRates(c *gin.Context) {
+	data, err := s.currencyRates(c.Request.Context(), false)
+	platform.Respond(c, data, err)
+}
+
+func (s *service) currencyRates(ctx context.Context, verifyRevision bool) (gin.H, error) {
+	s.currency.refresh.Lock()
+	defer s.currency.refresh.Unlock()
 	s.currency.Lock()
-	rates, expires := s.currency.Rates, s.currency.ExpiresAt
+	rates, expires, revision := s.currency.Rates, s.currency.ExpiresAt, s.currency.Revision
 	s.currency.Unlock()
-	if expires.After(time.Now()) {
-		platform.Respond(c, gin.H{"currencies": rates, "updatedAt": iso(time.Now())}, nil)
-		return
+	if expires.After(time.Now()) && !verifyRevision {
+		return gin.H{"currencies": rates, "updatedAt": iso(time.Now())}, nil
 	}
 	item, err := s.currencySetting()
 	if err != nil {
-		platform.Respond(c, nil, err)
-		return
+		return nil, err
 	}
 	if item.EncryptedApiKey == nil || *item.EncryptedApiKey == "" || len(item.Currencies) == 0 {
-		platform.Respond(c, gin.H{"currencies": []currencyRate{}, "updatedAt": dateOrNil(item.UpdatedAt)}, nil)
-		return
+		s.currency.Lock()
+		s.currency.ExpiresAt = time.Time{}
+		s.currency.Unlock()
+		return gin.H{"currencies": []currencyRate{}, "updatedAt": dateOrNil(item.UpdatedAt)}, nil
+	}
+	if expires.After(time.Now()) && revision.Equal(item.UpdatedAt) {
+		return gin.H{"currencies": rates, "updatedAt": dateOrNil(item.UpdatedAt)}, nil
 	}
 	key, err := decryptCurrency(*item.EncryptedApiKey, s.currencyKey())
 	if err != nil {
-		platform.Respond(c, nil, err)
-		return
+		return nil, err
 	}
-	rates, err = s.fetchCurrencyRates(key, item.Currencies)
+	rates, err = s.fetchCurrencyRates(ctx, key, item.Currencies)
 	if err != nil {
-		platform.Respond(c, nil, err)
-		return
+		return nil, err
 	}
 	s.currency.Lock()
 	s.currency.Rates = rates
+	s.currency.Revision = item.UpdatedAt
 	s.currency.ExpiresAt = time.Now().Add(24 * time.Hour)
 	s.currency.Unlock()
-	platform.Respond(c, gin.H{"currencies": rates, "updatedAt": dateOrNil(item.UpdatedAt)}, nil)
+	return gin.H{"currencies": rates, "updatedAt": dateOrNil(item.UpdatedAt)}, nil
 }
 func (s *service) currencyKey() []byte {
 	secret := strings.TrimSpace(s.deps.Config.Get("KONG_JWT_SECRET", ""))
@@ -248,7 +260,7 @@ func decryptCurrency(value string, key []byte) (string, error) {
 	}
 	return string(data), nil
 }
-func (s *service) fetchCurrencyRates(key string, currencies []currencyItem) ([]currencyRate, error) {
+func (s *service) fetchCurrencyRates(ctx context.Context, key string, currencies []currencyItem) ([]currencyRate, error) {
 	unavailable := platform.NewError(503, "Currency rates are temporarily unavailable")
 	codes := make([]string, 0, len(currencies))
 	for _, item := range currencies {
@@ -256,7 +268,7 @@ func (s *service) fetchCurrencyRates(key string, currencies []currencyItem) ([]c
 	}
 	query := url.Values{"base_currency": {"USD"}, "currencies": {strings.Join(codes, ",")}}
 	endpoint := s.deps.Config.Get("CURRENCY_API_URL", "https://api.currencyapi.com/v3/latest")
-	request, err := http.NewRequest(http.MethodGet, endpoint+"?"+query.Encode(), nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"?"+query.Encode(), nil)
 	if err != nil {
 		return nil, unavailable
 	}

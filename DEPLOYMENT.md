@@ -614,7 +614,11 @@ DB-backed Kong 通过已确认的 Admin API 管理；声明式 Kong 应持久化
 `/auth`、`/admin` 等公开路径和受保护的 `/sync`、`/devices`、`/admin/api` 都指向同一 Go 进程。
 公开路由还需包含 `/token-cost-presets`，供 PC 启动时读取计价预设；保持 `strip_path=false`。
 `/help-assistant/settings` 也属于公共路由，供客户端读取帮助助手设置。
-`/device-switch`、`/device-chat` 必须保留 WebSocket Upgrade；首帧在 Go 内校验 JWT。
+`/device-switch`、`/device-chat` 和 `/api/v1/client-updates` 均须保留 WebSocket Upgrade。
+将 `/api/v1/client-updates` 加入指向 Go 的公共路由，保持 `strip_path=false`，不挂载账号 JWT 插件。
+Go 在首帧校验账号令牌和订阅权限。外部访问使用 WSS，禁止在 URL 中传令牌或记录帧内容。
+先更新全部 Go 实例和 Kong 路由，再启用新版客户端。保留旧版 HTTP 接口和设备控制协议。
+此变更无需数据库迁移。多实例共享现有 PostgreSQL 和 Redis。详见[客户端推送协议](docs/client-updates.md)。
 JWT 插件使用 `key_claim_name=iss`、`claims_to_verify=exp`、`run_on_preflight=false`。
 `/web` 指向独立 Web 服务并启用 `strip_path=true`。
 

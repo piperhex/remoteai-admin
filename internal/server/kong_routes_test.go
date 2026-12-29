@@ -132,7 +132,7 @@ func TestKongRouteAuthenticationBoundaries(t *testing.T) {
 			t.Errorf("%s must use the account JWT route with expiry verification", path)
 		}
 	}
-	for _, path := range []string{"/lounge/socket", "/auth/login", "/device-chat", "/device-switch", "/desktop-service/revoke",
+	for _, path := range []string{"/lounge/socket", "/auth/login", "/device-chat", "/device-switch", "/api/v1/client-updates", "/desktop-service/revoke",
 		"/help-assistant/settings", "/antigravity/oauth-client", "/official-models", "/update-packages", "/update-sharing/settings",
 		"/update-packages/assets/652496018", "/update-packages/v2.0.2/Remote.AI_2.0.2_windows-x64-setup.exe",
 		"/native-update-packages", "/native-update-packages/v2.2.1/RemoteAI-android-v2.2.1.apk",

@@ -27,12 +27,17 @@ func (s *service) tokenPricingRoutes(r *gin.Engine) {
 }
 
 func (s *service) readTokenPricing(c *gin.Context) {
+	item, err := s.tokenPricing()
+	platform.Respond(c, item, err)
+}
+
+func (s *service) tokenPricing() (any, error) {
 	item := tokenPricingSettings{ID: "current", Presets: tokenpricing.Defaults()}
 	err := s.deps.DB.First(&item, "id = ?", "current").Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		err = nil
 	}
-	platform.Respond(c, item.Presets, err)
+	return item.Presets, err
 }
 
 func (s *service) updateTokenPricing(c *gin.Context) {

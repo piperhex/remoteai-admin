@@ -1,6 +1,7 @@
 package devices
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -33,7 +34,13 @@ func Register(router *gin.Engine, deps *platform.Dependencies) (*Runtime, error)
 	if err != nil {
 		return nil, err
 	}
-	runtime := &Runtime{control: gateway, chat: chat}
+	runtime := &Runtime{control: gateway, chat: chat, stopClientUpdates: deps.Updates.Close}
+	deps.Updates.Devices = gateway.readUpdates
+	if deps.Updates.Close != nil {
+		gateway.usageStream = newUsageStream(gateway)
+		deps.Updates.AccountUsage = gateway.usageStream.read
+		runtime.stopUsageStream = gateway.usageStream.stop
+	}
 	runtime.stopAccountEvents = gateway.startAccountEvents()
 	runtime.stopLounge, err = lounge.Register(router, deps)
 	if err != nil {
@@ -50,7 +57,7 @@ func Register(router *gin.Engine, deps *platform.Dependencies) (*Runtime, error)
 		}
 	}
 	runtime.stopPush = chatpush.Register(router, deps)
-	runtime.stopUpdateCache = updatecache.Register(router, deps.Config)
+	runtime.stopUpdateCache = updatecache.RegisterWithUpdates(router, deps.Config, &deps.Updates)
 	router.GET("/device-switch", gateway.serve)
 	gateway.registerWebhooks(router)
 	router.GET("/device-chat", chat.serve)
@@ -63,13 +70,8 @@ func Register(router *gin.Engine, deps *platform.Dependencies) (*Runtime, error)
 		platform.Respond(c, gin.H{"devices": devices}, err)
 	})
 	group.GET("/providers", func(c *gin.Context) {
-		providers, err := service.providers(platform.User(c).ID)
-		if err == nil && c.Query("includeAggregates") == "true" {
-			var aggregates []platform.JSON
-			aggregates, err = service.aggregates(platform.User(c).ID)
-			providers = append(providers, aggregates...)
-		}
-		platform.Respond(c, gin.H{"providers": providers}, err)
+		result, err := service.providerDirectory(platform.User(c).ID, c.Query("includeAggregates") == "true")
+		platform.Respond(c, result, err)
 	})
 	group.DELETE("/:deviceId", gateway.remove)
 	group.POST("/:deviceId/screen-power", gateway.screenPower)
@@ -80,6 +82,51 @@ func Register(router *gin.Engine, deps *platform.Dependencies) (*Runtime, error)
 		group.POST("/:deviceId/"+spec.path, gateway.execute(spec))
 	}
 	return runtime, nil
+}
+
+func (s *Service) providerDirectory(owner string, includeAggregates bool) (gin.H, error) {
+	providers, err := s.providers(owner)
+	if err == nil && includeAggregates {
+		var aggregates []platform.JSON
+		aggregates, err = s.aggregates(owner)
+		providers = append(providers, aggregates...)
+	}
+	return gin.H{"providers": providers}, err
+}
+
+func (g *ControlGateway) readUpdates(ctx context.Context, topic, owner, device string) (any, time.Duration, error) {
+	if topic == "port-mappings" {
+		var values []mappingDocument
+		if err := g.service.deps.DB.WithContext(ctx).Where(`"ownerId"=?`, owner).Find(&values).Error; err != nil {
+			return nil, 0, err
+		}
+		result := make(map[string]mappingDocument, len(values))
+		for _, doc := range values {
+			result[doc.DeviceID] = portMappingResponse(doc, true, true)
+		}
+		return gin.H{"devices": result}, 0, nil
+	}
+	if topic == "screen-power" {
+		data, err := g.usageStream.screenPower(ctx, owner, device)
+		return data, 5 * time.Second, err
+	}
+	if topic == "providers" {
+		deps := *g.service.deps
+		deps.DB = deps.DB.WithContext(ctx)
+		data, err := (&Service{&deps}).providerDirectory(owner, true)
+		return data, 0, err
+	}
+	devices, err := g.statusesContext(ctx, owner)
+	var next time.Duration
+	if err == nil && g.usageStream != nil && g.usageStream.redis != nil && len(devices) > 0 {
+		nodes := g.usageStream.markOnline(ctx, owner, devices)
+		// A process that exits abruptly cannot publish disconnects. Only
+		// viewers with a remote lease or failed broker read need a recheck.
+		if nodes == nil || len(nodes) > 0 {
+			next = presenceTTL / 3
+		}
+	}
+	return gin.H{"devices": devices}, next, err
 }
 
 func (g *ControlGateway) remove(c *gin.Context) {
@@ -108,6 +155,7 @@ func (g *ControlGateway) remove(c *gin.Context) {
 	}
 	platform.InvalidateDeviceDirectory(g.service.deps, owner)
 	platform.InvalidatePortMappings(g.service.deps, owner, id)
+	g.service.deps.Updates.Notify(owner, "accounts")
 	g.broadcast(owner, platform.JSON{"type": "device-removed", "deviceId": id})
 	c.Status(204)
 }
@@ -198,6 +246,9 @@ func (g *ControlGateway) saveCommand(previous *Device, spec commandSpec, value s
 		return nil, err
 	}
 	platform.InvalidateDeviceDirectory(g.service.deps, previous.OwnerID)
+	if spec.path == "account" {
+		g.service.deps.Updates.Notify(previous.OwnerID, "accounts")
+	}
 	device, err := g.service.owned(previous.OwnerID, previous.DeviceID)
 	if err != nil {
 		return nil, err

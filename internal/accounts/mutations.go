@@ -84,6 +84,7 @@ func (s *service) updateSyncDevice(options writeOptions, incoming []object) erro
 			Updates(object{"activeAccountId": row["id"], "lastSeenAt": now()})
 		if result.Error == nil && result.RowsAffected > 0 {
 			platform.InvalidateDeviceDirectory(s.deps, options.Owner)
+			s.deps.Updates.Notify(options.Owner, "accounts")
 		}
 		return result.Error
 	}

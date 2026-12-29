@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"sort"
+	"time"
 
 	"github.com/piperhex/remoteai-admin/internal/platform"
 	"gorm.io/gorm"
@@ -28,18 +29,33 @@ type officialAccountTotal struct {
 }
 
 func (s *service) officialUsageSummary(ctx context.Context, owner string, start, now int64) (interface{}, error) {
+	result, _, err := s.usageProjection(ctx, owner, start, now)
+	return result, err
+}
+
+func (s *service) quotaUpdates(ctx context.Context, owner string) (any, time.Duration, error) {
+	end := now().Unix()
+	return s.usageProjection(ctx, owner, end-300, end)
+}
+
+func (s *service) usageProjection(ctx context.Context, owner string, start, now int64) (any, time.Duration, error) {
 	var result interface{}
+	var next time.Duration
 	ctx, cancel := platform.DatabaseContext(ctx)
 	defer cancel()
 	err := s.deps.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
-		result, err = readOfficialUsageSummary(tx, owner, start, now)
+		result, err = scheduledUsageSummary(tx, owner, start, now, &next)
 		return err
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	return result, err
+	return result, next, err
 }
 
 func readOfficialUsageSummary(tx *gorm.DB, owner string, start, now int64) (interface{}, error) {
+	return scheduledUsageSummary(tx, owner, start, now, new(time.Duration))
+}
+
+func scheduledUsageSummary(tx *gorm.DB, owner string, start, now int64, next *time.Duration) (interface{}, error) {
 	var accounts []struct {
 		AccountID string
 		Label     string
@@ -56,6 +72,7 @@ func readOfficialUsageSummary(tx *gorm.DB, owner string, start, now int64) (inte
 	if err != nil {
 		return nil, err
 	}
+	*next = nextQuotaChange(now, len(devices) > 0, phases)
 	byAccount := groupQuotaDeclines(phases)
 	totals := make([]officialAccountTotal, 0, len(accounts))
 	for _, account := range accounts {
@@ -73,6 +90,32 @@ func readOfficialUsageSummary(tx *gorm.DB, owner string, start, now int64) (inte
 	}
 	sort.Slice(totals, func(i, j int) bool { return totals[i].Tokens > totals[j].Tokens })
 	return object{"accounts": totals, "status": "ready", "updatedAt": now}, nil
+}
+
+// After the final five-minute usage sample leaves the window there is no
+// reason to query again until a report, reset or retention boundary occurs.
+func nextQuotaChange(now int64, hasSamples bool, phases []storedQuotaDecline) time.Duration {
+	var delay time.Duration
+	if hasSamples {
+		delay = time.Minute
+	}
+	consider := func(ts int64) {
+		if ts <= now {
+			return
+		}
+		next := time.Duration(ts-now) * time.Second
+		if next > 0 && (delay == 0 || next < delay) {
+			delay = next
+		}
+	}
+	for _, item := range phases {
+		if reset := item.Phase.ResetAt; reset != nil {
+			consider(*reset)
+		}
+		consider(item.Phase.StartTs + quotaObservationRetentionSeconds + 1)
+		consider(item.Phase.EndTs + quotaObservationRetentionSeconds + 1)
+	}
+	return delay
 }
 
 type usageSummaryRange struct {

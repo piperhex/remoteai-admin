@@ -27,6 +27,7 @@ func Register(router *gin.Engine, deps *platform.Dependencies) error {
 		return err
 	}
 	s := &service{deps: deps, currency: &currencyCache{}, telemetry: guard}
+	deps.Updates.Content = s.readUpdates
 	s.announcementRoutes(router)
 	s.marketRoutes(router)
 	s.feedbackRoutes(router)
