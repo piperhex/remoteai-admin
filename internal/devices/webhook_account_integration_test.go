@@ -84,8 +84,8 @@ func TestWebhookAccountLivePushOverDeviceSwitch(t *testing.T) {
 	f := setupWebhookFixture(t)
 	key := f.account(`{"action":"create","name":"Dot","deviceId":"`+f.device+`"}`, 201)
 	connect := f.connectWebhooks()
-	one, two, web := connect(f.device), connect(f.second), connect("")
-	peers := map[*websocket.Conn]string{one: f.device, two: f.second, web: ""}
+	web := connect("")
+	peers := map[*websocket.Conn]string{web: ""}
 	check := func(kind string) {
 		t.Helper()
 		for peer, device := range peers {
@@ -99,6 +99,22 @@ func TestWebhookAccountLivePushOverDeviceSwitch(t *testing.T) {
 			}
 		}
 	}
+	// The target change follows the existing presence event. Only subscribers
+	// and other computers should have to refresh their view of the target.
+	presence := func(kind string) {
+		t.Helper()
+		var event platform.JSON
+		if err := web.ReadJSON(&event); err != nil || event["type"] != kind {
+			t.Fatalf("expected %s, got %v: %v", kind, event, err)
+		}
+		check("webhook-changed")
+	}
+	one := connect(f.device)
+	presence("device-online")
+	peers[one] = f.device
+	two := connect(f.second)
+	presence("device-online")
+	peers[two] = f.second
 	path, token := "/api/v1/webhooks/"+key["id"].(string), key["key"].(string)
 	const review = `{"requestId":"once","message":"private"}`
 	id := f.call(path, token, review, 200)["messageId"].(string)
@@ -106,6 +122,50 @@ func TestWebhookAccountLivePushOverDeviceSwitch(t *testing.T) {
 	f.call(path, token, review, 200)
 	f.account(`{"action":"resolve","id":"`+id+`"}`, 200)
 	check("webhook-changed")
+	delete(peers, two)
+	two.Close()
+	presence("device-offline")
+	computers := f.account("", 200)["computers"].([]any)
+	if len(computers) != 2 {
+		t.Fatalf("unexpected number of targets: %d", len(computers))
+	}
+	for _, item := range computers {
+		computer := item.(map[string]any)
+		ready := computer["deviceId"] == f.device
+		if computer["connected"] != ready || computer["projects"] != ready {
+			t.Fatalf("stale forwarding target: %v", computer)
+		}
+	}
+	f.gateway.notifyHooks(f.owner, f.device)
+	check("webhook-message")
+}
+
+func TestWebhookAccountRemovedForwardingTarget(t *testing.T) {
+	f := setupWebhookFixture(t)
+	f.account(`{"action":"create","name":"PC","deviceId":"`+f.second+`"}`, 201)
+	observer := f.computer(f.owner, f.device)
+	f.router.DELETE("/devices/:deviceId", f.gateway.service.deps.RequireAuth(), f.gateway.remove)
+	remove := func(device string, status int) {
+		t.Helper()
+		req := httptest.NewRequest("DELETE", "/devices/"+device, nil)
+		req.Header.Set("Authorization", "Bearer account")
+		w := httptest.NewRecorder()
+		f.router.ServeHTTP(w, req)
+		if w.Code != status {
+			t.Fatalf("unexpected removal status %d, want %d", w.Code, status)
+		}
+	}
+	remove(f.device, 409)
+	remove(f.insertComputer(f.owner, "iOS"), 204)
+	if len(observer.queue) != 0 {
+		t.Fatal("unchanged target list caused a refresh")
+	}
+	remove(f.second, 204)
+	expectHookEvent(t, observer, "webhook-changed", f.device)
+	status := f.account("", 200)
+	if len(status["computers"].([]any)) != 1 || len(status["hooks"].([]any)) != 0 || len(observer.queue) != 0 {
+		t.Fatal("unexpected inbox state after removing the offline computer")
+	}
 }
 
 func (f *webhookFixture) computer(owner, device string) *peer {

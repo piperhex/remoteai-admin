@@ -35,9 +35,14 @@ func (l *webhookLimits) allow(id string, now time.Time) bool {
 	return true
 }
 
+func hookComputerPlatform(os string) bool {
+	os = strings.TrimSpace(os)
+	return !strings.EqualFold(os, "android") && !strings.EqualFold(os, "ios")
+}
+
 func acceptsWebhooks(client *peer, message platform.JSON) bool {
 	os, _ := message["platform"].(string)
-	return !client.serviceHost.Load() && !strings.EqualFold(os, "android") &&
+	return !client.serviceHost.Load() && hookComputerPlatform(os) &&
 		slices.Contains(normalizeCapabilities(message["capabilities"]), webhookCapability)
 }
 

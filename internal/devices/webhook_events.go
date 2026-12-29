@@ -17,12 +17,26 @@ type hookEvent struct {
 }
 
 func (g *ControlGateway) notifyHooks(owner, deliveredTo string) {
-	g.deliverHookEvent(owner, deliveredTo)
+	g.notifyHooksExcept(owner, deliveredTo, nil)
+}
+
+// Compare the published socket's capabilities, even when the old transport
+// has closed but its deferred disconnect has not removed the socket yet.
+func (g *ControlGateway) notifyHookTarget(before, after controlSession, source *peer) {
+	if before.webhooks == after.webhooks && (!after.webhooks || before.accountHooks == after.accountHooks) {
+		return
+	}
+	// Do not bounce a target change back to the socket that registered it.
+	g.notifyHooksExcept(after.owner, "", source)
+}
+
+func (g *ControlGateway) notifyHooksExcept(owner, deliveredTo string, source *peer) {
+	g.deliverHookEvent(owner, deliveredTo, source)
 	broker := g.service.deps.Redis
 	if broker == nil {
 		return
 	}
-	// The database write has committed. A caller disconnecting must not suppress other PCs' alerts.
+	// A caller disconnecting must not suppress other PCs' alerts.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	payload, err := json.Marshal(hookEvent{g.webhookOrigin, owner, deliveredTo})
@@ -41,5 +55,5 @@ func (g *ControlGateway) receiveHookEvent(payload string) {
 		event.DeliveredTo != "" && !deviceIDPattern.MatchString(event.DeliveredTo) {
 		return
 	}
-	g.deliverHookEvent(event.Owner, event.DeliveredTo)
+	g.deliverHookEvent(event.Owner, event.DeliveredTo, nil)
 }

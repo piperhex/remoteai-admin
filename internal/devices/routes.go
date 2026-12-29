@@ -131,7 +131,8 @@ func (g *ControlGateway) readUpdates(ctx context.Context, topic, owner, device s
 
 func (g *ControlGateway) remove(c *gin.Context) {
 	owner, id := platform.User(c).ID, c.Param("deviceId")
-	if _, err := g.service.owned(owner, id); err != nil {
+	device, err := g.service.owned(owner, id)
+	if err != nil {
 		platform.Respond(c, nil, err)
 		return
 	}
@@ -139,7 +140,7 @@ func (g *ControlGateway) remove(c *gin.Context) {
 		platform.Fail(c, 409, "Online devices cannot be removed")
 		return
 	}
-	err := g.service.deps.DB.Transaction(func(tx *gorm.DB) error {
+	err = g.service.deps.DB.Transaction(func(tx *gorm.DB) error {
 		result := tx.Where(`"ownerId" = ? AND "deviceId" = ?`, owner, id).Delete(&Device{})
 		if result.Error != nil {
 			return result.Error
@@ -157,6 +158,10 @@ func (g *ControlGateway) remove(c *gin.Context) {
 	platform.InvalidatePortMappings(g.service.deps, owner, id)
 	g.service.deps.Updates.Notify(owner, "accounts")
 	g.broadcast(owner, platform.JSON{"type": "device-removed", "deviceId": id})
+	// An offline computer still appears in the inbox and can have bound hooks.
+	if hookComputerPlatform(device.Platform) {
+		g.notifyHooks(owner, "")
+	}
 	c.Status(204)
 }
 

@@ -237,9 +237,11 @@ func (g *ControlGateway) authenticateDevice(client *peer, message platform.JSON,
 		client.close(4008, "Interactive host is active")
 		return nil
 	}
-	g.sessions[client] = controlSession{owner: owner, device: id, kind: "device", expires: expires,
+	before := g.sessions[previous]
+	session := controlSession{owner: owner, device: id, kind: "device", expires: expires,
 		accountAuthSync: hasAccountAuthSync(message), webhooks: acceptsWebhooks(client, message),
 		accountHooks: acceptsAccountHooks(message)}
+	g.sessions[client] = session
 	g.sockets[owner+":"+id] = client
 	g.mu.Unlock()
 	if client.serviceHost.Load() {
@@ -254,6 +256,7 @@ func (g *ControlGateway) authenticateDevice(client *peer, message platform.JSON,
 	}
 	g.service.deps.Updates.Notify(owner, "devices", "account-usage")
 	g.broadcast(owner, platform.JSON{"type": "device-online", "device": deviceStatus{*device, true}})
+	g.notifyHookTarget(before, session, client)
 	return nil
 }
 
@@ -388,6 +391,9 @@ func (g *ControlGateway) disconnect(client *peer) {
 	}
 	g.broadcast(session.owner, platform.JSON{"type": "device-offline", "deviceId": session.device,
 		"lastSeenAt": time.Now().UTC()})
+	if session.webhooks {
+		g.notifyHooks(session.owner, "")
+	}
 }
 
 type deviceStatus struct {

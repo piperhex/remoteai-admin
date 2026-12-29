@@ -114,12 +114,15 @@ func (g *ControlGateway) hookMessages(c *gin.Context, before string) gin.H {
 
 // Push invalidations only. A delivery may cause a notification, edits never do.
 // A previous desktop understands only arrivals for its own device-scoped inbox.
-func (g *ControlGateway) deliverHookEvent(owner, deliveredTo string) {
+func (g *ControlGateway) deliverHookEvent(owner, deliveredTo string, source *peer) {
 	kind := "webhook-changed"
 	if deliveredTo != "" {
 		kind = "webhook-message"
 	}
 	for p, device := range g.hookRecipients(owner, deliveredTo) {
+		if p == source {
+			continue
+		}
 		event := platform.JSON{"type": kind}
 		if device != "" {
 			event["deviceId"] = device

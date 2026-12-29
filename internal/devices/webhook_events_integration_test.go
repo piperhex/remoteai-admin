@@ -44,6 +44,8 @@ func TestWebhookNotificationsReachPCsOnOtherInstances(t *testing.T) {
 	other.notifyHooks(owner, "")
 	checkClusterEvent(t, one, "webhook-changed", device)
 	checkClusterEvent(t, two, "webhook-changed", second)
+	origin.notifyHookTarget(controlSession{}, origin.sessions[one], one)
+	checkClusterEvent(t, two, "webhook-changed", second)
 	// The existing account credential channel still works and acts as a barrier for both subscriptions.
 	origin.service.deps.AccountAuthChanged(owner, []string{"id"})
 	checkClusterEvent(t, one, "account-auth-updated", "")

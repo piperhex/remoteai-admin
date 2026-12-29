@@ -90,6 +90,11 @@ func TestWebhookV1CredentialsAndLegacyDevices(t *testing.T) {
 	if !acceptsWebhooks(device, current) {
 		t.Fatal("compatible desktop rejected")
 	}
+	for _, os := range []string{" Android ", "iOS"} {
+		if acceptsWebhooks(device, platform.JSON{"platform": os, "capabilities": []any{webhookCapability}}) {
+			t.Fatalf("mobile device %s accepted as a forwarding target", os)
+		}
+	}
 	device.serviceHost.Store(true)
 	if acceptsWebhooks(device, current) {
 		t.Fatal("service-only connection must never accept conversations")
