@@ -18,10 +18,14 @@ func (s *service) turnQuotaRoutes(r *gin.Engine) {
 }
 
 func (s *service) turnQuota(c *gin.Context) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
-	defer cancel()
-	status, err := turnquota.Snapshot(ctx, s.deps)
+	status, err := s.readTurnQuota(c.Request.Context())
 	platform.Respond(c, status, err)
+}
+
+func (s *service) readTurnQuota(parent context.Context) (turnquota.Status, error) {
+	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
+	defer cancel()
+	return turnquota.Snapshot(ctx, s.deps)
 }
 
 func (s *service) updateTurnQuota(c *gin.Context) {

@@ -84,10 +84,19 @@ func (f *feed) refresh() (delay time.Duration) {
 	if err != nil {
 		return f.failure(group, err)
 	}
-	if f.key.name == "account-usage" || f.key.name == "oauth" {
+	if f.key.name == "account-usage" || f.key.name == "oauth" || adminTopic(f.key.name) {
 		// A slow upstream call must not outlive a permission revocation.
 		if _, err := f.principal(); err != nil {
 			return f.failure(group, err)
+		}
+		if adminTopic(f.key.name) {
+			clients := make([]*client, 0, len(group))
+			for _, sub := range group {
+				if sub.client.session != "" {
+					clients = append(clients, sub.client)
+				}
+			}
+			f.hub.verifySessions(clients, true)
 		}
 	}
 	frame, err := snapshot(f.key.name, value)
@@ -148,6 +157,12 @@ func (f *feed) load(group []recipient, user *platform.Principal) (any, time.Dura
 		return readCodexStatus(ctx)
 	case "oauth":
 		return sources.OAuth(ctx, user, f.key.session, f.key.embedded)
+	case "admin-official-oauth":
+		return sources.OfficialOAuth(ctx, user, f.key.session)
+	case "admin-lounge-presence":
+		return sources.AdminPresence(), 5 * time.Second, nil
+	case "admin-bandwidth", "admin-turn-quota", "admin-traffic", "admin-traffic-user":
+		return sources.AdminContent(ctx, name, f.key.traffic)
 	case "account-usage":
 		interval := group[0].interval
 		for _, sub := range group[1:] {
@@ -176,10 +191,15 @@ func snapshot(topic string, value any) (encoded, error) {
 		return encoded{}, err
 	}
 	frame := encoded{data: raw, hash: sha256.Sum256(raw)}
-	if topic == "usage-quotas" {
-		// updatedAt is the instant this view was calculated, not a data revision.
+	if topic == "usage-quotas" || topic == "admin-turn-quota" {
+		// Ignore observation timestamps when comparing quota revisions.
 		if projection, ok := data.(platform.JSON); ok {
-			delete(projection, "updatedAt")
+			projection = maps.Clone(projection)
+			if topic == "admin-turn-quota" {
+				delete(projection, "checkedAt")
+			} else {
+				delete(projection, "updatedAt")
+			}
 			fields, _ := json.Marshal(projection)
 			frame.hash = sha256.Sum256(fields)
 		}
@@ -298,7 +318,7 @@ func (f *feed) failure(group []recipient, err error) time.Duration {
 		case 403:
 			code, delay = "forbidden", 0
 		case 404:
-			if f.key.name == "oauth" {
+			if f.key.name == "oauth" || f.key.name == "admin-official-oauth" {
 				code, delay = "expired", 0
 			}
 		case 409:

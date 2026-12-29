@@ -117,6 +117,8 @@ func TestKongRouteAuthenticationBoundaries(t *testing.T) {
 		"/api/mailbox/accounts/example/send", "/api/mailbox/accounts/example/read-all",
 		"/api/mailbox/oauth/start", "/api/mailbox/oauth/finish",
 		"/admin/api/chat-settings/turn-relay", "/admin/api/chat-settings/turn-relay/retry",
+		"/admin/api/dashboard/bandwidth", "/admin/api/chat-traffic/users", "/admin/api/chat-traffic/users/example",
+		"/admin/api/official-accounts/oauth/example/poll",
 		"/sync/ssh-profiles/example", "/admin/api/users", "/devices", "/official-usage",
 		"/devices/00000000-0000-4000-8000-000000000000/screen-power",
 		"/remote-assistance", "/chat-push/status", "/admin/api/update-sharing", "/update-sharing/reports",
@@ -133,6 +135,7 @@ func TestKongRouteAuthenticationBoundaries(t *testing.T) {
 		}
 	}
 	for _, path := range []string{"/lounge/socket", "/auth/login", "/device-chat", "/device-switch", "/api/v1/client-updates", "/desktop-service/revoke",
+		"/api/v1/admin-updates",
 		"/help-assistant/settings", "/antigravity/oauth-client", "/official-models", "/update-packages", "/update-sharing/settings",
 		"/update-packages/assets/652496018", "/update-packages/v2.0.2/Remote.AI_2.0.2_windows-x64-setup.exe",
 		"/native-update-packages", "/native-update-packages/v2.2.1/RemoteAI-android-v2.2.1.apk",

@@ -28,6 +28,7 @@ func Register(router *gin.Engine, deps *platform.Dependencies) error {
 	}
 	s := &service{deps: deps, currency: &currencyCache{}, telemetry: guard}
 	deps.Updates.Content = s.readUpdates
+	deps.Updates.AdminContent = s.readAdminUpdates
 	s.announcementRoutes(router)
 	s.marketRoutes(router)
 	s.feedbackRoutes(router)
@@ -112,7 +113,10 @@ func paginate[T any](c *gin.Context, query *gorm.DB, order string) (gin.H, error
 }
 func noStore(c *gin.Context) { c.Header("Cache-Control", "no-store"); c.Next() }
 func searchQuery(c *gin.Context, query *gorm.DB, columns []string) *gorm.DB {
-	value := strings.TrimSpace(c.Query("search"))
+	return searchValue(c.Query("search"), query, columns)
+}
+func searchValue(search string, query *gorm.DB, columns []string) *gorm.DB {
+	value := strings.TrimSpace(search)
 	if value == "" {
 		return query
 	}

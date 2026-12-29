@@ -254,6 +254,21 @@ func (s *service) completeDevice(actor *platform.Principal, session object, kind
 		return nil, err
 	}
 	if kind == officialOAuth {
+		// A provider exchange may outlive the administrator's original grant.
+		// Re-read it before the account write, including the current ownership scope.
+		if principal := s.deps.Updates.Principal; principal != nil {
+			ctx, cancel := platform.DatabaseContext(context.Background())
+			defer cancel()
+			current, err := principal(ctx, actor.ID)
+			if err != nil {
+				return nil, err
+			}
+			if current == nil || current.ID != actor.ID || !platform.HasPermissions(current,
+				[]string{"admin.official-accounts.manage", "admin.official-accounts.manage-own"}, true) {
+				return nil, platform.NewError(403, "Insufficient permission")
+			}
+			actor = current
+		}
 		return s.createOfficial(actor, object{"auth": auth})
 	}
 	return s.personalFromAuth(actor.ID, auth)

@@ -96,11 +96,16 @@ func testHub(t *testing.T, configure func(*platform.ClientUpdates)) *fixture {
 
 func (f *fixture) connect(t *testing.T, msg request, origin string) *websocket.Conn {
 	t.Helper()
+	return f.connectPath(t, Path, msg, origin)
+}
+
+func (f *fixture) connectPath(t *testing.T, path string, msg request, origin string) *websocket.Conn {
+	t.Helper()
 	headers := http.Header{}
 	if origin != "" {
 		headers.Set("Origin", origin)
 	}
-	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(f.server.URL, "http")+Path, headers)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(f.server.URL, "http")+path, headers)
 	if err != nil {
 		t.Fatal(err)
 	}

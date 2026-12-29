@@ -118,6 +118,52 @@ are enforced on the server. Use the existing embedded callback to complete a bro
 A successful snapshot includes only the account's `id` and `email`. End the subscription on a
 terminal result. The existing account topics carry the authorized account view.
 
+## Administration
+
+Use `GET /api/v1/admin-updates` over WSS. The transport and frame format are shared with
+the client stream. The management path requires an access JWT in the first frame and
+only accepts the following topics. The client path cannot subscribe to management data.
+Kong passes both WebSocket upgrades through without stripping the path or requiring an
+Authorization header. Ordinary management HTTP APIs retain Kong JWT authentication.
+
+| Topic | Permission | Source |
+| --- | --- | --- |
+| `admin-bandwidth` | `admin.dashboard.read` | `GET /admin/api/dashboard/bandwidth` |
+| `admin-traffic` | `admin.chat-traffic.read` | `GET /admin/api/chat-traffic/users` |
+| `admin-traffic-user` | `admin.chat-traffic.read` | `GET /admin/api/chat-traffic/users/:id` |
+| `admin-turn-quota` | `admin.chat-settings.read` | `GET /admin/api/chat-settings/turn-relay` |
+| `admin-lounge-presence` | `admin.users.read` | `GET /admin/api/lounge/presence` |
+| `admin-official-oauth` | `admin.official-accounts.manage` or `admin.official-accounts.manage-own` | Official OAuth session owned by the authenticated administrator |
+
+```json
+{"type":"subscribe","accessToken":"<account JWT>","topics":["admin-traffic","admin-traffic-user"],"traffic":{"month":"2026-07","search":"","page":1,"pageSize":20,"sortBy":"monthBytes","sortOrder":"desc"},"trafficUser":{"month":"2026-07","userId":"00000000-0000-4000-8000-000000000001"}}
+```
+
+Both months are in Beijing time, from 2000 through 9999. Page numbers start at 1 and
+end at 1000000. Page sizes are 1 to 100. Search accepts up to 1024 bytes. Sort by
+`monthBytes`, `totalBytes` or `monthUsedBytes` in `asc` or `desc` order. Each active
+query is isolated by administrator and filters. Send a new subscription when the
+page, filters, detail or selected month changes. A fully forbidden request closes
+with `4003`, invalid settings with `4002`. Mixed requests list accepted topics in
+`ready` and return a separate error per rejected topic.
+
+Start official OAuth through `POST /admin/api/official-accounts/oauth/start`, then
+send the returned top-level `sessionId` with `admin-official-oauth`. Personal and
+official sessions are separate. Only the server checks provider progress according
+to the provider interval. A completed snapshot includes only account ID and email.
+
+While subscribed, the server samples bandwidth every two seconds, TURN status every
+three seconds, traffic every ten seconds and lounge presence every five seconds.
+Limit edits, TURN changes and lounge joins or leaves also signal updates. Bandwidth
+and online counts remain local to the serving process, as in their HTTP views.
+Management reads recheck permissions and session revocation before delivery.
+If configured Redis cannot verify a management session, it closes with `1011`.
+
+Install both Kong paths and deploy all Go instances before updating the admin UI.
+An older server can still supply a one-time HTTP view and manual refresh, including
+manual `POST /admin/api/official-accounts/oauth/:sessionId/poll`. Reconnection must
+never start a client-side refresh timer.
+
 ## Device and download events
 
 The existing authenticated `/device-switch` transport retains its control protocol.

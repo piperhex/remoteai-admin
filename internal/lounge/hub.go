@@ -54,6 +54,7 @@ type hub struct {
 	contactWatchers  map[string]map[*peer]struct{}
 	closed           bool
 	presenceCount    int
+	presenceChanged  func()
 	relationships    relationshipRepository
 	directPolicy     directPolicyRepository
 	directKey        []byte

@@ -12,6 +12,9 @@ type ClientUpdates struct {
 	RevokeSession func(string, string, time.Duration)
 	Principal     func(context.Context, string) (*Principal, error)
 	Content       func(context.Context, string) (any, error)
+	AdminContent  func(context.Context, string, TrafficQuery) (any, time.Duration, error)
+	AdminPresence func() JSON
+	OfficialOAuth func(context.Context, *Principal, string) (any, time.Duration, error)
 	Accounts      func(context.Context, *Principal, []AccountView) (map[AccountView]any, error)
 	Quotas        func(context.Context, string) (any, time.Duration, error)
 	Devices       func(context.Context, string, string, string) (any, time.Duration, error)
@@ -21,6 +24,18 @@ type ClientUpdates struct {
 	Releases      func() JSON
 	Changed       func(owner string, topics ...string)
 	Close         func()
+}
+
+// TrafficQuery is part of a feed's identity. List and detail views use
+// separate queries, since a drawer can display another month.
+type TrafficQuery struct {
+	Month     string `json:"month"`
+	Search    string `json:"search"`
+	Page      int    `json:"page"`
+	PageSize  int    `json:"pageSize"`
+	SortBy    string `json:"sortBy"`
+	SortOrder string `json:"sortOrder"`
+	UserID    string `json:"userId"`
 }
 
 type MailboxUpdate struct {

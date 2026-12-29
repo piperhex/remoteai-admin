@@ -6,9 +6,13 @@ import (
 )
 
 func (s *service) bandwidth(c *gin.Context) {
+	data, err := s.readBandwidth()
+	platform.Respond(c, data, err)
+}
+
+func (s *service) readBandwidth() (any, error) {
 	if s.deps.ReadBandwidth == nil {
-		platform.Fail(c, 503, "Bandwidth monitoring is unavailable")
-		return
+		return nil, platform.NewError(503, "Bandwidth monitoring is unavailable")
 	}
-	platform.Respond(c, s.deps.ReadBandwidth(), nil)
+	return s.deps.ReadBandwidth(), nil
 }

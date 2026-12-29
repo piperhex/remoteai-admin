@@ -26,15 +26,17 @@ const (
 )
 
 type request struct {
-	Type                string            `json:"type"`
-	Topics              []string          `json:"topics"`
-	AccessToken         string            `json:"accessToken"`
-	DeviceID            string            `json:"deviceId"`
-	After               map[string]string `json:"after"`
-	SessionID           string            `json:"sessionId"`
-	Embedded            bool              `json:"embedded"`
-	UsageDeviceID       string            `json:"usageDeviceId"`
-	UsageRefreshSeconds int               `json:"usageRefreshSeconds"`
+	Type                string                `json:"type"`
+	Topics              []string              `json:"topics"`
+	AccessToken         string                `json:"accessToken"`
+	DeviceID            string                `json:"deviceId"`
+	After               map[string]string     `json:"after"`
+	SessionID           string                `json:"sessionId"`
+	Embedded            bool                  `json:"embedded"`
+	UsageDeviceID       string                `json:"usageDeviceId"`
+	UsageRefreshSeconds int                   `json:"usageRefreshSeconds"`
+	Traffic             platform.TrafficQuery `json:"traffic"`
+	TrafficUser         platform.TrafficQuery `json:"trafficUser"`
 }
 
 type client struct {
@@ -45,6 +47,7 @@ type client struct {
 	closeOnce sync.Once
 	bytes     atomic.Int64
 	owner     string
+	admin     bool
 	session   string
 	expires   time.Time
 	subs      []*subscription
@@ -68,7 +71,7 @@ func (h *Hub) serve(c *gin.Context) {
 	if err != nil {
 		return
 	}
-	cl := &client{hub: h, conn: conn, out: make(chan []byte, maxTopics+8), done: make(chan struct{})}
+	cl := &client{hub: h, conn: conn, admin: c.FullPath() == AdminPath, out: make(chan []byte, maxTopics+8), done: make(chan struct{})}
 	defer cl.close(websocket.CloseNormalClosure)
 	stop := context.AfterFunc(h.ctx, func() { cl.close(websocket.CloseGoingAway) })
 	defer stop()
@@ -104,7 +107,7 @@ func (h *Hub) serve(c *gin.Context) {
 		case "ping":
 			cl.send([]byte(`{"type":"pong"}`))
 		case "mailbox-ack":
-			if message.After != nil && validCursors(message.After) && h.ack(cl, message.After) {
+			if !cl.admin && message.After != nil && validCursors(message.After) && h.ack(cl, message.After) {
 				continue
 			}
 			cl.sendError("mailbox", "invalid_ack")
@@ -132,6 +135,10 @@ func validCursors(after map[string]string) bool {
 }
 
 func (cl *client) subscribe(msg request, browser bool) bool {
+	if cl.admin && msg.AccessToken == "" {
+		cl.close(4001)
+		return false
+	}
 	var user *platform.Principal
 	if msg.AccessToken != "" {
 		ctx, cancel := platform.DatabaseContext(cl.hub.ctx)
@@ -158,15 +165,29 @@ func (cl *client) subscribe(msg request, browser bool) bool {
 	}
 	topics := []string{}
 	rejected := map[string]string{}
+	validate := validateTopic
+	if cl.admin {
+		validate = validateAdminTopic
+	}
 	for _, name := range msg.Topics {
 		if slices.Contains(topics, name) {
 			continue
 		}
-		if code := validateTopic(user, name, msg, browser); code != "" {
+		if code := validate(user, name, msg, browser); code != "" {
 			rejected[name] = code
 		} else {
 			topics = append(topics, name)
 		}
+	}
+	if cl.admin && len(topics) == 0 {
+		code := 4002
+		for _, reason := range rejected {
+			if reason == "forbidden" {
+				code = 4003
+			}
+		}
+		cl.close(code)
+		return false
 	}
 	if len(topics) == 0 && user == nil {
 		for _, code := range rejected {
@@ -225,6 +246,9 @@ func validDevice(id string) bool {
 }
 
 func allowed(user *platform.Principal, name string) bool {
+	if permissions, ok := adminTopics[name]; ok {
+		return user != nil && platform.HasPermissions(user, permissions, true)
+	}
 	switch name {
 	case "accounts", "web-accounts", "native-accounts", "usage-quotas", "account-usage":
 		return platform.HasPermissions(user, []string{"self.accounts.read"}, false)

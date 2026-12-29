@@ -19,6 +19,7 @@ import (
 )
 
 const Path = "/api/v1/client-updates"
+const AdminPath = "/api/v1/admin-updates"
 
 var directories = []string{"notes", "boards", "workbooks", "mind-maps", "ssh-profiles", "official-usage"}
 
@@ -41,6 +42,7 @@ type Hub struct {
 
 type feedKey struct {
 	name     string
+	traffic  platform.TrafficQuery
 	device   string
 	session  string
 	embedded bool
@@ -83,6 +85,7 @@ func New(deps *platform.Dependencies) *Hub {
 
 func (h *Hub) Register(router *gin.Engine) {
 	router.GET(Path, h.serve)
+	router.GET(AdminPath, h.serve)
 	if h.broker != nil {
 		h.startBroker()
 	}
@@ -135,6 +138,12 @@ func (h *Hub) add(cl *client, topics []string, msg request) bool {
 			key.device = msg.DeviceID
 		case "oauth":
 			key.session, key.embedded = msg.SessionID, msg.Embedded
+		case "admin-official-oauth":
+			key.session = msg.SessionID
+		case "admin-traffic":
+			key.traffic = msg.Traffic
+		case "admin-traffic-user":
+			key.traffic = msg.TrafficUser
 		case "account-usage":
 			key.device = msg.UsageDeviceID
 			sub.interval = time.Duration(msg.UsageRefreshSeconds) * time.Second

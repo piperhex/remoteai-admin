@@ -1,6 +1,7 @@
 package accounts
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -63,5 +64,28 @@ func TestOAuthWatchPacesProviderAndKeepsSessionOwnership(t *testing.T) {
 	data, delay, err := s.watchOAuth(t.Context(), user, id, false)
 	if err != nil || obj(data)["status"] != "complete" || delay != 0 || calls.Load() != 1 {
 		t.Fatal("terminal result", err, delay)
+	}
+}
+
+func TestOfficialOAuthRechecksPermissionAfterExchange(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/accounts/deviceauth/token":
+			_, _ = w.Write([]byte(`{"authorization_code":"code","code_verifier":"test"}`))
+		case "/oauth/token":
+			_, _ = w.Write([]byte(`{"id_token":"test","access_token":"test","refresh_token":"test"}`))
+		default:
+			t.Error("unexpected provider request")
+		}
+	}))
+	defer provider.Close()
+	s := &service{deps: &platform.Dependencies{Config: platform.Config{"CODEX_OAUTH_ISSUER": provider.URL}}}
+	user := &platform.Principal{ID: uuid.NewString(), Permissions: []string{"admin.official-accounts.manage"}}
+	s.deps.Updates.Principal = func(_ context.Context, id string) (*platform.Principal, error) {
+		return &platform.Principal{ID: id, Permissions: []string{"self.accounts.write"}}, nil
+	}
+	_, err := s.completeDevice(user, object{"deviceAuthId": "test", "userCode": "test"}, officialOAuth)
+	if failure, ok := err.(*platform.HTTPError); !ok || failure.Status != 403 {
+		t.Fatal("revoked official write was not rejected", err)
 	}
 }

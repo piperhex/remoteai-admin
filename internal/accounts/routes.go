@@ -14,6 +14,7 @@ func Register(router *gin.Engine, deps *platform.Dependencies) error {
 	deps.Updates.Accounts = s.readUpdates
 	deps.Updates.Quotas = s.quotaUpdates
 	deps.Updates.OAuth = s.watchOAuth
+	deps.Updates.OfficialOAuth = s.watchOfficialOAuth
 	s.registerModelCatalog(router)
 	s.registerHelpSettings(router)
 	s.registerAntigravitySettings(router)

@@ -49,6 +49,12 @@ func (h *Hub) AfterWrite(c *gin.Context) {
 		h.publish("", "token-cost-presets")
 	case "/admin/api/chat-settings":
 		h.publish("", "title-settings")
+	case "/admin/api/chat-settings/turn-relay", "/admin/api/chat-settings/turn-relay/retry":
+		h.publish("", "admin-turn-quota")
+	case "/admin/api/chat-traffic/users/:id/limit":
+		h.publish("", "admin-traffic", "admin-traffic-user")
+	case "/admin/api/official-accounts/oauth/:sessionId/poll":
+		h.publish(owner, "admin-official-oauth")
 	case "/admin/api/update-sharing":
 		h.publish("", "update-sharing")
 	case "/admin/api/users/:id":
@@ -104,7 +110,7 @@ func (h *Hub) publish(owner string, topics ...string) {
 func (h *Hub) apply(e event) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if e.Resync || e.Owner == "" && slices.Contains(e.Topics, "profile") {
+	if e.Resync || e.Owner == "" && (slices.Contains(e.Topics, "profile") || slices.ContainsFunc(e.Topics, adminTopic)) {
 		for _, list := range h.feeds {
 			notify(list, e)
 		}

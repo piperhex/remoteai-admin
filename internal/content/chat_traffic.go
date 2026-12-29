@@ -39,16 +39,14 @@ func trafficUserID(c *gin.Context) (string, bool) {
 	return id.String(), true
 }
 
-func trafficOrder(c *gin.Context) (clause.OrderByColumn, bool) {
+func trafficOrder(sortBy, direction string) (clause.OrderByColumn, bool) {
 	columns := map[string]string{
 		"monthBytes":     "month_bytes",
 		"totalBytes":     "total_bytes",
 		"monthUsedBytes": "month_used_bytes",
 	}
-	column, valid := columns[c.DefaultQuery("sortBy", "monthBytes")]
-	direction := c.DefaultQuery("sortOrder", "desc")
+	column, valid := columns[sortBy]
 	if !valid || (direction != "asc" && direction != "desc") {
-		platform.Fail(c, http.StatusBadRequest, "请选择有效的排序方式。")
 		return clause.OrderByColumn{}, false
 	}
 	return clause.OrderByColumn{Column: clause.Column{Name: column}, Desc: direction == "desc"}, true
@@ -59,27 +57,25 @@ func (s *service) chatTrafficUsers(c *gin.Context) {
 	if !valid {
 		return
 	}
-	order, valid := trafficOrder(c)
+	order, valid := trafficOrder(c.DefaultQuery("sortBy", "monthBytes"), c.DefaultQuery("sortOrder", "desc"))
 	if !valid {
+		platform.Fail(c, http.StatusBadRequest, "请选择有效的排序方式。")
 		return
 	}
 	p, size := page(c)
-	if size > 100 {
-		size = 100
-	}
-	if p > 1000000 {
-		p = 1000000
-	}
-	summary, err := chattraffic.ReadUserSummary(s.deps.DB, month)
+	data, err := readTrafficUsers(s.deps.DB.WithContext(c.Request.Context()), month, order, c.Query("search"), min(p, 1000000), min(size, 100))
+	platform.Respond(c, data, err)
+}
+
+func readTrafficUsers(db *gorm.DB, month time.Time, order clause.OrderByColumn, search string, p, size int) (gin.H, error) {
+	summary, err := chattraffic.ReadUserSummary(db, month)
 	if err != nil {
-		platform.Respond(c, nil, err)
-		return
+		return nil, err
 	}
-	query := searchQuery(c, chattraffic.UserQuery(s.deps.DB, month), []string{"u.email"})
+	query := searchValue(search, chattraffic.UserQuery(db, month), []string{"u.email"})
 	var total int64
 	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
-		platform.Respond(c, nil, err)
-		return
+		return nil, err
 	}
 	items := []chattraffic.UserTraffic{}
 	err = query.Order(order).Order("u.id ASC").Offset((p - 1) * size).Limit(size).Scan(&items).Error
@@ -87,7 +83,7 @@ func (s *service) chatTrafficUsers(c *gin.Context) {
 	for index := range items {
 		items[index].ResetAt = reset
 	}
-	platform.Respond(c, gin.H{"items": items, "total": total, "page": p, "pageSize": size, "summary": summary}, err)
+	return gin.H{"items": items, "total": total, "page": p, "pageSize": size, "summary": summary}, err
 }
 
 func (s *service) chatTrafficUser(c *gin.Context) {
@@ -99,19 +95,22 @@ func (s *service) chatTrafficUser(c *gin.Context) {
 	if !valid {
 		return
 	}
+	data, err := readTrafficUser(s.deps.DB.WithContext(c.Request.Context()), month, id)
+	platform.Respond(c, data, err)
+}
+
+func readTrafficUser(db *gorm.DB, month time.Time, id string) (gin.H, error) {
 	var user chattraffic.UserTraffic
-	result := chattraffic.UserQuery(s.deps.DB, month).Where("u.id=?", id).Scan(&user)
+	result := chattraffic.UserQuery(db, month).Where("u.id=?", id).Scan(&user)
 	if result.Error != nil {
-		platform.Respond(c, nil, result.Error)
-		return
+		return nil, result.Error
 	}
 	if result.RowsAffected == 0 {
-		platform.Fail(c, 404, "用户不存在。")
-		return
+		return nil, platform.NewError(404, "用户不存在。")
 	}
 	user.ResetAt = chattraffic.MonthStart(time.Now()).AddDate(0, 1, 0)
-	daily, err := chattraffic.ReadDaily(s.deps.DB, id, month)
-	platform.Respond(c, gin.H{"user": user, "totalBytes": user.TotalBytes, "daily": daily}, err)
+	daily, err := chattraffic.ReadDaily(db, id, month)
+	return gin.H{"user": user, "totalBytes": user.TotalBytes, "daily": daily}, err
 }
 
 func (s *service) chatTrafficLimit(c *gin.Context) {

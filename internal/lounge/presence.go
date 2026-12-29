@@ -41,6 +41,9 @@ func (h *hub) publishPresenceLocked(exclude *peer) {
 		return
 	}
 	h.presenceCount = count
+	if h.presenceChanged != nil {
+		h.presenceChanged()
+	}
 	data, err := json.Marshal(struct {
 		Type  string `json:"type"`
 		Count int    `json:"onlineCount"`
@@ -67,11 +70,14 @@ func (h *hub) remove(client *peer) {
 }
 
 func (h *hub) registerPresence(group *gin.RouterGroup, deps *platform.Dependencies) {
-	group.GET("/presence", deps.RequirePermissions("admin.users.read"), func(c *gin.Context) {
+	h.presenceChanged = func() { deps.Updates.Notify("", "admin-lounge-presence") }
+	deps.Updates.AdminPresence = func() platform.JSON {
 		h.mu.Lock()
-		count := h.onlineLocked()
-		h.mu.Unlock()
+		defer h.mu.Unlock()
+		return platform.JSON{"onlineCount": h.onlineLocked()}
+	}
+	group.GET("/presence", deps.RequirePermissions("admin.users.read"), func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
-		c.JSON(200, gin.H{"onlineCount": count})
+		c.JSON(200, deps.Updates.AdminPresence())
 	})
 }
