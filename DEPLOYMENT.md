@@ -373,8 +373,8 @@ Redis 确认额度 fence；只允许一次 writer claim，不接管或重新使�
 回退计费只需关闭 `CHAT_BULK_LEASES_ENABLED` 并滚动重启本版本，原逐帧路径会继续扣除
 尚未解决的租约占用。回滚到不认识此表的旧 Go 镜像之前，必须停止新租约并完成全部未知额度对账，
 确认不存在 `reserved>0`，再使用已验证镜像；不要删除记录、清空 Redis 或用 TTL 模拟退款。
-本轮没有开启生产开关或部署。目标设备内存、弱网、RPC P95 与完整下载耗时门槛见
-[下载管理与验收](https://github.com/piperhex/remoteai/blob/master/docs/mobile-download-manager.md)，未满足门槛前保持两个开关关闭。
+目标设备内存、弱网、RPC P95 与完整下载耗时要求见
+[移动端和网页下载](https://github.com/piperhex/remoteai/blob/master/docs/mobile-download-manager.md)，未满足门槛前保持两个开关关闭。
 
 ## 手机推送与 Windows 无人值守（2026-09-28）
 
@@ -382,7 +382,7 @@ Redis 确认额度 fence；只允许一次 writer claim，不接管或重新使�
 `sql/20260928-desktop-service.sql`，然后更新 Go 镜像。两项功能默认关闭。
 推送使用 Expo 转发 APNs；服务器设置 `CHAT_PUSH_ENABLED=true`，按项目配置
 `EXPO_PUSH_ACCESS_TOKEN`。移动构建设置和真机验收步骤见
-[远程可靠性说明](https://github.com/piperhex/remoteai/blob/master/docs/remote-reliability.md)。禁止将访问令牌放进客户端构建变量。
+[远程设备身份与通知](https://github.com/piperhex/remoteai/blob/master/docs/remote-reliability.md)。禁止将访问令牌放进客户端构建变量。
 
 Windows 无人值守设置 `DESKTOP_SERVICE_ENABLED=true`，并更新桌面、手机和 Web。
 普通账号认证的 `/devices/:deviceId/service-credential` 用于颁发和撤销设备授权；
