@@ -496,6 +496,11 @@ Get-FileHash -LiteralPath $archive -Algorithm SHA256
 只有确认缺失且兼容的升级才按版本顺序执行；目录移动不代表需要重新运行已应用的 SQL。
 生产保持 `POSTGRES_DB_SYNCHRONIZE=false`。它不是增量迁移开关，不能升级已有数据库。
 
+Webhook 消息可指定本次转发的项目。已支持收件箱转发的数据库在备份后执行
+`sql/20261229-webhook-message-project.sql`，再更新所有 Go 实例，最后更新桌面和 Web。
+脚本只为 `webhook_messages` 增加 `cwd` 列，历史消息继续沿用原来的默认项目规则。
+回滚 Go 时保留该列，旧版客户端和未传项目的请求仍可使用。
+
 设备管理分别切换代理接口与 Codex GUI 模型需要先执行
 `sql/20260924-device-gui-model-selection.sql`，再更新 admin-go、Web/移动端及桌面端。
 新增的 `guiAccountId`、`guiProviderId` 字段仅保存 GUI 选择，不修改代理接口当前配置。

@@ -12,6 +12,8 @@ import (
 // open a confirmed thread using deviceId and must also be sent to the executing PC.
 func (entry *inboxEntry) presentDestination() {
 	if entry.ThreadID != nil && entry.ForwardDeviceID != nil {
+		// The original project is a delivery preference, not the confirmed conversation directory.
+		entry.Cwd = ""
 		entry.DeviceID = *entry.ForwardDeviceID
 	}
 }

@@ -68,6 +68,7 @@ func (g *ControlGateway) accountHookStatus(c *gin.Context, reply gin.H, hooks []
 	}
 	reply["computers"], reply["hooks"], reply["unboundHooks"] = computers, fixed, unbound
 	reply["forwardTargets"] = true
+	reply["requestTargets"] = true
 	return true
 }
 
@@ -92,7 +93,7 @@ func (g *ControlGateway) hookMessages(c *gin.Context, before string) gin.H {
 		db = db.Where("(created_at, id) < (?, ?)", anchor.CreatedAt, anchor.ID)
 	}
 	var messages []inboxEntry
-	err := db.Select("id,device_id,forward_device_id,hook_id,source,title," +
+	err := db.Select("id,device_id,cwd,forward_device_id,hook_id,source,title," +
 		"left(message,120) AS message,created_at,handled,thread_id").
 		Order("created_at DESC, id DESC").Limit(maxInbox + 1).Find(&messages).Error
 	if err != nil {
@@ -209,9 +210,12 @@ func (g *ControlGateway) listHookItems(c *gin.Context, device string, call hookC
 	}
 }
 
-// Legacy clients always use the delivery computer and its matching default project.
-// Deleting a hook keeps its old inbox messages available with no default project.
+// An explicit delivery project stays with the message. Older messages keep following
+// the hook's current default only while it is bound to the delivery computer.
 func (g *ControlGateway) entryProject(c *gin.Context, entry inboxEntry) (string, bool) {
+	if entry.Cwd != "" {
+		return entry.Cwd, true
+	}
 	var hook deviceHook
 	err := g.scopedHooks(c).Select("default_cwd").Where("id = ? AND device_id = ?", entry.HookID, entry.DeviceID).
 		Limit(1).Find(&hook).Error
@@ -233,7 +237,7 @@ func (g *ControlGateway) hookConversations(c *gin.Context, input hookSettings) {
 		return
 	}
 	var entry inboxEntry
-	if err := g.scopedHooks(c).Select("device_id,hook_id").Where("id = ?", input.ID).Take(&entry).Error; err != nil {
+	if err := g.scopedHooks(c).Select("device_id,hook_id,cwd").Where("id = ?", input.ID).Take(&entry).Error; err != nil {
 		hookWriteError(c, err)
 		return
 	}

@@ -58,6 +58,7 @@ func setupWebhookFixture(t *testing.T) *webhookFixture {
 		{"20261228-account-webhooks.sql", "054_account_webhooks.sql"},
 		{"20261228-webhook-targets.sql", "055_webhook_targets.sql"},
 		{"20261228-webhook-forwarding.sql", "056_webhook_forwarding.sql"},
+		{"20261229-webhook-message-project.sql", "057_webhook_message_project.sql"},
 	} {
 		upgrade, err := os.ReadFile("../../sql/" + pair[0])
 		if err != nil {

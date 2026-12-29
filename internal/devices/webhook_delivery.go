@@ -68,7 +68,8 @@ func storeHookMessage(tx *gorm.DB, hook *deviceHook, entry *inboxEntry) (bool, e
 		return false, found.Error
 	}
 	if found.RowsAffected != 0 {
-		if previous.DeviceID != entry.DeviceID || previous.Message != entry.Message || previous.Title != entry.Title {
+		if previous.DeviceID != entry.DeviceID || previous.Cwd != entry.Cwd ||
+			previous.Message != entry.Message || previous.Title != entry.Title {
 			return false, errHookConflict
 		}
 		entry.ID = previous.ID
@@ -87,7 +88,7 @@ func storeHookMessage(tx *gorm.DB, hook *deviceHook, entry *inboxEntry) (bool, e
 
 func (g *ControlGateway) deliverHook(c *gin.Context, hook *deviceHook, device string, call hookCall) {
 	entry := inboxEntry{ID: uuid.NewString(), HookID: hook.ID, DeviceID: device, OwnerID: hook.OwnerID,
-		RequestID: call.RequestID, Source: hook.Name, Title: call.Title, Message: call.Message}
+		RequestID: call.RequestID, Source: hook.Name, Title: call.Title, Message: call.Message, Cwd: call.Cwd}
 	var created bool
 	err := g.service.deps.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		var err error
@@ -101,7 +102,11 @@ func (g *ControlGateway) deliverHook(c *gin.Context, hook *deviceHook, device st
 	if created {
 		g.notifyHooks(hook.OwnerID, entry.DeviceID)
 	}
-	c.JSON(200, gin.H{"status": "received", "messageId": entry.ID, "requestId": entry.RequestID, "deviceId": device})
+	receipt := gin.H{"status": "received", "messageId": entry.ID, "requestId": entry.RequestID, "deviceId": device}
+	if entry.Cwd != "" {
+		receipt["cwd"] = entry.Cwd
+	}
+	c.JSON(200, receipt)
 }
 
 func (g *ControlGateway) dispatchHook(c *gin.Context, hook *deviceHook, device string, call hookCall) {
@@ -113,7 +118,11 @@ func (g *ControlGateway) dispatchHook(c *gin.Context, hook *deviceHook, device s
 	if requestID != "" {
 		call.RequestID = "hook-" + hook.ID + "-" + requestID
 	}
-	if call.Action != "project.list" && call.Cwd == "" {
+	requestedCwd := call.Cwd
+	if call.Action == "project.list" {
+		// Project discovery lists all projects. Existing PCs reject a cwd on this command.
+		call.Cwd = ""
+	} else if call.Cwd == "" {
 		call.Cwd = hook.DefaultCwd
 	}
 	data := g.hookCommand(c, commandTarget{owner: hook.OwnerID, id: device}, call)
@@ -126,6 +135,9 @@ func (g *ControlGateway) dispatchHook(c *gin.Context, hook *deviceHook, device s
 	}
 	if call.Action == "project.list" {
 		data["defaultCwd"] = hook.DefaultCwd
+		if requestedCwd != "" {
+			data["cwd"] = requestedCwd
+		}
 	}
 	c.JSON(200, data)
 }

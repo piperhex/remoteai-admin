@@ -51,6 +51,7 @@ type inboxEntry struct {
 	ID              string    `json:"id"`
 	OwnerID         string    `json:"-"`
 	DeviceID        string    `json:"deviceId"`
+	Cwd             string    `json:"cwd,omitempty"`
 	HookID          string    `json:"hookId"`
 	Source          string    `json:"source"`
 	RequestID       string    `json:"-"`
@@ -85,6 +86,10 @@ type hookCall struct {
 var hookIdentifier = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var hookKey = regexp.MustCompile(`^whk_[A-Za-z0-9_-]{43}$`)
 
+// The gateway can receive a message while the PC is offline. Accept local absolute
+// paths for either OS without looking up a directory on the gateway or waking the PC.
+var hookLocalPath = regexp.MustCompile(`^([a-zA-Z]:[\\/]|/([^\\/]|$))`)
+
 func hookText(text string) bool {
 	return strings.TrimSpace(text) != "" && len(text) <= 64000 && !strings.ContainsRune(text, 0)
 }
@@ -94,11 +99,27 @@ func hookLabel(text string, limit int) bool {
 		strings.IndexFunc(text, unicode.IsControl) == -1
 }
 
+func (a hookCall) validProject() bool {
+	if a.Cwd == "" {
+		return true
+	}
+	if !hookLabel(a.Cwd, 4096) {
+		return false
+	}
+	switch a.Action {
+	case "message", "device.list", "project.list":
+		return hookLocalPath.MatchString(a.Cwd)
+	default:
+		// Conversation commands retain their existing validation on the target PC.
+		return true
+	}
+}
+
 func (a hookCall) valid() bool {
 	if a.RequestID != "" && (!hookIdentifier.MatchString(a.RequestID) || len(a.RequestID) > 64) {
 		return false
 	}
-	if a.Title != "" && !hookLabel(a.Title, 120) || a.Cwd != "" && !hookLabel(a.Cwd, 4096) {
+	if a.Title != "" && !hookLabel(a.Title, 120) || !a.validProject() {
 		return false
 	}
 	// Reject irrelevant inputs rather than turning an ambiguous request into a different operation.
@@ -107,8 +128,7 @@ func (a hookCall) valid() bool {
 		return false
 	}
 	if a.Action == "message" || a.Action == "conversation.create" {
-		return hookText(a.Message) && a.ThreadID == "" &&
-			(a.Action == "message" && a.Cwd == "" || a.Action == "conversation.create" && a.RequestID != "")
+		return hookText(a.Message) && a.ThreadID == "" && (a.Action == "message" || a.RequestID != "")
 	}
 	if a.Title != "" {
 		return false
@@ -121,10 +141,9 @@ func (a hookCall) valid() bool {
 	}
 	switch a.Action {
 	case "device.list":
-		return a.ThreadID == "" && a.Cwd == ""
+		return a.ThreadID == ""
 	case "project.list", "conversation.list":
-		return (a.Action != "project.list" || a.Cwd == "") && a.ThreadID == "" &&
-			len(a.Cursor) <= 2048 && len(a.Search) <= 512 &&
+		return a.ThreadID == "" && len(a.Cursor) <= 2048 && len(a.Search) <= 512 &&
 			!strings.ContainsRune(a.Search+a.Cursor, 0)
 	case "conversation.read":
 		return hookIdentifier.MatchString(a.ThreadID)
@@ -244,7 +263,7 @@ func (g *ControlGateway) receiveHook(c *gin.Context) {
 	if call.Action == "" {
 		call.Action = "message"
 	}
-	if !call.valid() || (call.Action == "device.list" && call.DeviceID != nil) {
+	if !call.valid() {
 		hookFailure(c, 400, "invalid_request")
 		return
 	}
@@ -253,7 +272,7 @@ func (g *ControlGateway) receiveHook(c *gin.Context) {
 		return
 	}
 	if call.Action == "device.list" {
-		g.listHookDevices(c, hook)
+		g.listHookDevices(c, hook, call)
 		return
 	}
 	device, ok := g.resolveHookDevice(c, hook, call.DeviceID)

@@ -11,8 +11,16 @@ import (
 )
 
 // A fixed key reveals only its own computer. Listing never calls a PC or requires it to be online.
-func (g *ControlGateway) listHookDevices(c *gin.Context, hook *deviceHook) {
-	devices, err := g.hookComputers(c, hook.OwnerID, hook.DeviceID)
+func (g *ControlGateway) listHookDevices(c *gin.Context, hook *deviceHook, call incomingHook) {
+	filter := hook.DeviceID
+	if call.DeviceID != nil {
+		device, ok := g.resolveHookDevice(c, hook, call.DeviceID)
+		if !ok {
+			return
+		}
+		filter = &device
+	}
+	devices, err := g.hookComputers(c, hook.OwnerID, filter)
 	if err == nil {
 		err = touchHook(g.service.deps.DB.WithContext(c.Request.Context()), hook)
 	}
@@ -20,7 +28,12 @@ func (g *ControlGateway) listHookDevices(c *gin.Context, hook *deviceHook) {
 		hookWriteError(c, err)
 		return
 	}
-	c.JSON(200, gin.H{"devices": devices, "deviceId": hook.DeviceID})
+	// The top-level ID describes the key's binding even when the caller filters the list.
+	reply := gin.H{"devices": devices, "deviceId": hook.DeviceID}
+	if call.Cwd != "" {
+		reply["cwd"] = call.Cwd
+	}
+	c.JSON(200, reply)
 }
 
 func (g *ControlGateway) resolveHookDevice(c *gin.Context, hook *deviceHook, requested *string) (string, bool) {

@@ -15,7 +15,8 @@ import (
 func TestWebhookInputBoundaries(t *testing.T) {
 	for _, call := range []hookCall{
 		{Action: "message", Message: "review"}, {Action: "conversation.list", Search: "review", Cursor: "b/=="},
-		{Action: "device.list"},
+		{Action: "device.list"}, {Action: "device.list", Cwd: "/repo"},
+		{Action: "message", Message: "a", Cwd: "/project"}, {Action: "project.list", Cwd: "/secret"},
 		{Action: "conversation.create", RequestID: "review-1", Message: "start", Cwd: "/code/project"},
 		{Action: "conversation.read", ThreadID: "th"}, {Action: "conversation.append", RequestID: "tx", ThreadID: "th", Message: "go"},
 		{Action: "conversation.stop", ThreadID: "th", TurnID: "turn-1"},
@@ -32,18 +33,40 @@ func TestWebhookInputBoundaries(t *testing.T) {
 		{Action: "conversation.list", Message: "run"}, {Action: "conversation.list", Cursor: strings.Repeat("x", 2049)},
 		{Action: "conversation.create", Message: "missing retry id"}, {Action: "conversation.read", ThreadID: "../t"},
 		{Action: "conversation.stop", ThreadID: "t"}, {Action: "conversation.append", RequestID: "1", Message: "missing target"},
-		{Action: "message", Message: "\t"}, {Action: "message", Message: "a", Cwd: "/project"},
+		{Action: "message", Message: "\t"}, {Action: "message", Message: "a", Cwd: "relative"},
 		{Action: "message", Message: strings.Repeat("中", 22000)}, {Action: "message", Message: "a", Title: "x\r\n"},
 		{Action: "message", RequestID: strings.Repeat("x", 65), Message: "a"}, {Action: "remote-command", Message: "x"},
-		{Action: "project.check", Cwd: "/code"}, {Action: "project.list", Cwd: "/secret"},
+		{Action: "project.check", Cwd: "/code"}, {Action: "project.list", Cwd: "//server/share"},
 		{Action: "project.list", ThreadID: "th"}, {Action: "project.list", RequestID: "one"},
 		{Action: "project.list", Message: "run"}, {Action: "project.list", Search: strings.Repeat("s", 513)},
-		{Action: "device.list", Cwd: "/repo"}, {Action: "device.list", Search: "pc"},
+		{Action: "device.list", Cwd: "D:repo"}, {Action: "device.list", Search: "pc"},
 		{Action: "device.list", Message: "go"}, {Action: "device.list", RequestID: "send"},
 		{Action: "device.list", ThreadID: "thread"}, {Action: "device.list", Cursor: "more"},
 	} {
 		if call.valid() {
 			t.Errorf("invalid request accepted for %s", call.Action)
+		}
+	}
+}
+
+func TestWebhookOfflineProjectPaths(t *testing.T) {
+	for _, action := range []string{"message", "device.list", "project.list"} {
+		call := hookCall{Action: action}
+		if action == "message" {
+			call.Message = "review"
+		}
+		for _, cwd := range []string{`D:\Projects\我的 项目`, "c:/dev", "/Users/alice/my project", "/"} {
+			call.Cwd = cwd
+			if !call.valid() {
+				t.Errorf("%s rejected a local project %q", action, cwd)
+			}
+		}
+		for _, cwd := range []string{`\\host\share`, "//host/share", `/\host/share`, "relative", "D:folder",
+			"  ", "/a\x00b", "/a\nb", "/" + strings.Repeat("a", 4096)} {
+			call.Cwd = cwd
+			if call.valid() {
+				t.Errorf("%s accepted an invalid project %q", action, cwd)
+			}
 		}
 	}
 }

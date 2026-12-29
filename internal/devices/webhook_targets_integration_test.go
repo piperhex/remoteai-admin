@@ -39,7 +39,13 @@ func TestWebhookDeviceListScopedByKey(t *testing.T) {
 	const list = `{"action":"device.list"}`
 	f.call(path, "account", list, 401)
 	f.call(path, fixed["key"].(string), list, 401)
-	f.call(path, key, `{"action":"device.list","deviceId":"`+f.device+`"}`, 400)
+	f.call(path, key, `{"action":"device.list","deviceId":"invalid"}`, 400)
+	filtered := f.call(path, key, `{"action":"device.list","deviceId":"`+f.device+`","cwd":"/repo"}`, 200)
+	rows := filtered["devices"].([]any)
+	if filtered["deviceId"] != nil || filtered["cwd"] != "/repo" || len(rows) != 1 ||
+		rows[0].(map[string]any)["deviceId"] != f.device {
+		t.Fatal("a device filter must not change the binding or list a different PC")
+	}
 	answer := f.call(path, key, list, 200)
 	devices := answer["devices"].([]any)
 	if len(devices) != 2 || answer["deviceId"] != nil || len(peer.queue) != 0 {
@@ -54,6 +60,7 @@ func TestWebhookDeviceListScopedByKey(t *testing.T) {
 		}
 	}
 	for _, device := range hidden {
+		f.call(path, key, `{"action":"device.list","deviceId":"`+device+`","cwd":"/repo"}`, 404)
 		body := `{"deviceId":"` + device + `","message":"hello"}`
 		if f.call(path, key, body, 404)["error"] != "unknown_device" {
 			t.Fatal("a hidden device was distinguishable from an unknown ID")

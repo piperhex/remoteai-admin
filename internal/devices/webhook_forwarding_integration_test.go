@@ -22,7 +22,7 @@ func TestWebhookAccountForwardToSelectedComputerAndProject(t *testing.T) {
 	fixed := f.account(`{"action":"create","name":"Dot","deviceId":"`+f.device+`","cwd":"/repo"}`, 201)
 	assertHookCall(t, one, "project.check", "/repo")
 	path, key := "/api/v1/webhooks/"+fixed["id"].(string), fixed["key"].(string)
-	const message = `{"requestId":"one","message":"incoming","title":"Review"}`
+	const message = `{"requestId":"one","message":"incoming","title":"Review","cwd":"/repo"}`
 	id := f.call(path, key, message, 200)["messageId"].(string)
 	target := `"id":"` + id + `","deviceId":"` + f.second + `","cwd":"/other"`
 	list := f.account(`{"action":"targetConversations",`+target+`,"search":"Review","cursor":"next"}`, 200)
@@ -49,12 +49,13 @@ func TestWebhookAccountForwardToSelectedComputerAndProject(t *testing.T) {
 	}
 	for _, entry := range []map[string]any{snapshot["messages"].([]any)[0].(map[string]any),
 		f.account(`{"action":"open","id":"`+id+`"}`, 200)} {
-		if entry["deviceId"] != f.second || entry["threadId"] != "thread" ||
+		if entry["deviceId"] != f.second || entry["threadId"] != "thread" || entry["cwd"] != nil ||
 			entry["handled"] != true || entry["message"] != "incoming" {
 			t.Fatal("opening the receipt would navigate to the wrong computer", entry)
 		}
 	}
-	if duplicate := f.call(path, key, message, 200); duplicate["messageId"] != id || duplicate["deviceId"] != f.device {
+	duplicate := f.call(path, key, message, 200)
+	if duplicate["messageId"] != id || duplicate["deviceId"] != f.device || duplicate["cwd"] != "/repo" {
 		t.Fatal("the external receipt must still refer to the original delivery")
 	}
 	f.call(path, key, `{"message":"review","deviceId":"`+f.second+`"}`, 400)
