@@ -12,15 +12,16 @@ import (
 )
 
 type hookSettings struct {
-	Action   string  `json:"action"`
-	DeviceID string  `json:"deviceId"`
-	ID       string  `json:"id"`
-	Name     string  `json:"name"`
-	ThreadID string  `json:"threadId"`
-	Message  string  `json:"message"`
-	Search   string  `json:"search"`
-	Cursor   string  `json:"cursor"`
-	Cwd      *string `json:"cwd"`
+	Action   string   `json:"action"`
+	IDs      []string `json:"ids"`
+	DeviceID string   `json:"deviceId"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	ThreadID string   `json:"threadId"`
+	Message  string   `json:"message"`
+	Search   string   `json:"search"`
+	Cursor   string   `json:"cursor"`
+	Cwd      *string  `json:"cwd"`
 }
 
 func (s hookSettings) project() string {
@@ -54,7 +55,12 @@ func (g *ControlGateway) hookDashboard(c *gin.Context) {
 		hookFailure(c, 503, "unavailable")
 		return
 	}
-	reply := g.hookMessages(c, "")
+	var reply gin.H
+	if c.Param("deviceId") == "" && c.Query("inbox") == "index" {
+		reply = g.hookIndex(c, "", "")
+	} else {
+		reply = g.hookMessages(c, "")
+	}
 	if reply == nil {
 		return
 	}
@@ -69,6 +75,12 @@ func (g *ControlGateway) hookDashboard(c *gin.Context) {
 }
 
 func (s hookSettings) validScope(device string) bool {
+	if s.Action == "inboxHeaders" || s.Action == "inboxIndex" {
+		return s.validInboxRead(device)
+	}
+	if s.IDs != nil {
+		return false
+	}
 	switch s.Action {
 	case "create", "projects":
 		return device == "" || s.DeviceID == ""
@@ -94,6 +106,14 @@ func (g *ControlGateway) manageHook(c *gin.Context) {
 	}
 	input.DeviceID = strings.ToLower(input.DeviceID)
 	switch input.Action {
+	case "inboxIndex":
+		if reply := g.hookIndex(c, input.Cursor, input.Search); reply != nil {
+			c.JSON(200, reply)
+		}
+		return
+	case "inboxHeaders":
+		g.hookHeaders(c, input.IDs)
+		return
 	case "createUnbound":
 		g.createHook(c, input)
 		return

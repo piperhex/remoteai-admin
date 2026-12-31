@@ -198,7 +198,14 @@ func unambiguousHookObject(raw []byte) bool {
 			return false
 		}
 		seen[key] = true
-		// All v1 request fields are strings. Some optional fields serialize as null.
+		// The account header operation alone accepts a bounded list of strings.
+		if key == "ids" {
+			var ids []string
+			if d.Decode(&ids) != nil || len(ids) == 0 || len(ids) > maxInboxHeaders {
+				return false
+			}
+			continue
+		}
 		var field *string
 		if d.Decode(&field) != nil {
 			return false
