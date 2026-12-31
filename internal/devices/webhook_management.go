@@ -58,6 +58,9 @@ func (g *ControlGateway) hookDashboard(c *gin.Context) {
 	var reply gin.H
 	if c.Param("deviceId") == "" && c.Query("inbox") == "index" {
 		reply = g.hookIndex(c, "", "")
+		if reply != nil {
+			reply["inboxStatuses"] = true
+		}
 	} else {
 		reply = g.hookMessages(c, "")
 	}
@@ -75,7 +78,7 @@ func (g *ControlGateway) hookDashboard(c *gin.Context) {
 }
 
 func (s hookSettings) validScope(device string) bool {
-	if s.Action == "inboxHeaders" || s.Action == "inboxIndex" {
+	if s.Action == "inboxHeaders" || s.Action == "inboxIndex" || s.Action == "inboxStatuses" {
 		return s.validInboxRead(device)
 	}
 	if s.IDs != nil {
@@ -110,6 +113,9 @@ func (g *ControlGateway) manageHook(c *gin.Context) {
 		if reply := g.hookIndex(c, input.Cursor, input.Search); reply != nil {
 			c.JSON(200, reply)
 		}
+		return
+	case "inboxStatuses":
+		g.hookStatuses(c, input.IDs)
 		return
 	case "inboxHeaders":
 		g.hookHeaders(c, input.IDs)

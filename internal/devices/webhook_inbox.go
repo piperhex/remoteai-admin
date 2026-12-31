@@ -7,7 +7,10 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const maxInboxHeaders = 50
+const (
+	maxInboxHeaders  = 50
+	maxInboxStatuses = 200
+)
 
 type inboxHeader struct {
 	ID        string    `json:"id"`
@@ -37,7 +40,11 @@ func (s hookSettings) validInboxRead(device string) bool {
 	if s.Action == "inboxIndex" {
 		return s.IDs == nil && len(s.Cursor) <= 128 && len(s.Search) <= 1024 && !strings.ContainsRune(s.Search, 0)
 	}
-	if s.Search != "" || s.Cursor != "" || len(s.IDs) == 0 || len(s.IDs) > maxInboxHeaders {
+	limit := maxInboxHeaders
+	if s.Action == "inboxStatuses" {
+		limit = maxInboxStatuses
+	}
+	if s.Search != "" || s.Cursor != "" || len(s.IDs) == 0 || len(s.IDs) > limit {
 		return false
 	}
 	seen := make(map[string]bool, len(s.IDs))
@@ -99,4 +106,28 @@ func (g *ControlGateway) hookHeaders(c *gin.Context, ids []string) {
 		return
 	}
 	c.JSON(200, gin.H{"headers": items})
+}
+
+// Keep missing and foreign messages indistinguishable. Return one result per input in request
+// order so the caller can distinguish an unavailable message from an incomplete response.
+func (g *ControlGateway) hookStatuses(c *gin.Context, ids []string) {
+	type status struct {
+		ID      string `json:"id"`
+		Handled *bool  `json:"handled"`
+	}
+	var rows []status
+	result := g.scopedHooks(c).Model(&inboxEntry{}).Select("id,handled").Where("id IN ?", ids).Find(&rows)
+	if result.Error != nil {
+		hookWriteError(c, result.Error)
+		return
+	}
+	byID := make(map[string]*bool, len(rows))
+	for _, row := range rows {
+		byID[row.ID] = row.Handled
+	}
+	statuses := make([]status, len(ids))
+	for i, id := range ids {
+		statuses[i] = status{ID: id, Handled: byID[strings.ToLower(id)]}
+	}
+	c.JSON(200, gin.H{"statuses": statuses})
 }

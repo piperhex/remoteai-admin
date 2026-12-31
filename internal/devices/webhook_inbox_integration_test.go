@@ -126,3 +126,60 @@ func TestWebhookInboxRejectsAmbiguousReads(t *testing.T) {
 		f.account(body, 400)
 	}
 }
+
+func TestWebhookSelectedStatuses(t *testing.T) {
+	f := setupWebhookFixture(t)
+	first, second, missing := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	for i, id := range []string{first, second} {
+		if err := f.db.Exec(`INSERT INTO webhook_messages
+        (id,owner_id,device_id,hook_id,source,request_id,title,message,created_at,thread_id,handled)
+        VALUES (?,?,?,gen_random_uuid(),'fixture',?,'secret title','secret body',now(),'private',?)`,
+			id, f.owner, f.device, id, i == 1).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.call(AccountHooksPath+"?inbox=index", "account", "", 200)["inboxStatuses"] != true {
+		t.Fatal("missing status query capability")
+	}
+	ids := []string{second, missing, first}
+	body := func(ids []string) string {
+		raw, _ := json.Marshal(ids)
+		return `{"action":"inboxStatuses","ids":` + string(raw) + `}`
+	}
+	f.call(AccountHooksPath, "unauthorized", body(ids), 401)
+	f.settings(f.device, body(ids), 400)
+	check := func(want ...any) {
+		t.Helper()
+		reply := f.account(body(ids), 200)
+		rows := reply["statuses"].([]any)
+		if len(reply) != 1 || len(rows) != len(ids) {
+			t.Fatal(reply)
+		}
+		for i, value := range rows {
+			row := value.(map[string]any)
+			handled, ok := row["handled"]
+			if !ok || len(row) != 2 || row["id"] != ids[i] || handled != want[i] {
+				t.Fatal(reply)
+			}
+		}
+	}
+	check(true, nil, false)
+	f.principal = uuid.NewString()
+	check(nil, nil, nil)
+	f.principal = f.owner
+	f.account(`{"action":"resolve","id":"`+first+`"}`, 200)
+	f.account(`{"action":"remove","id":"`+second+`"}`, 200)
+	check(nil, nil, true)
+	f.account(body([]string{first, first}), 400)
+	f.account(body([]string{}), 400)
+	f.account(body([]string{"bad"}), 400)
+	f.account(`{"action":"inboxStatuses","ids":["`+first+`"],"cursor":"invalid"}`, 400)
+	many := make([]string, maxInboxStatuses+1)
+	for i := range many {
+		many[i] = uuid.NewString()
+	}
+	f.account(body(many), 400)
+	if n := len(f.account(body(many[:maxInboxStatuses]), 200)["statuses"].([]any)); n != maxInboxStatuses {
+		t.Fatal(n)
+	}
+}

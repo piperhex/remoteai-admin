@@ -198,10 +198,10 @@ func unambiguousHookObject(raw []byte) bool {
 			return false
 		}
 		seen[key] = true
-		// The account header operation alone accepts a bounded list of strings.
+		// Only account inbox reads accept bounded ID lists. Each operation enforces its own limit.
 		if key == "ids" {
 			var ids []string
-			if d.Decode(&ids) != nil || len(ids) == 0 || len(ids) > maxInboxHeaders {
+			if d.Decode(&ids) != nil || len(ids) == 0 || len(ids) > maxInboxStatuses {
 				return false
 			}
 			continue
