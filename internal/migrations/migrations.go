@@ -176,6 +176,9 @@ var webhookForwardingSchema string
 //go:embed 057_webhook_message_project.sql
 var webhookMessageProjectSchema string
 
+//go:embed 058_webhook_legacy_targets.sql
+var webhookLegacyTargetsSchema string
+
 // InitializeEmpty never changes existing tables, constraints, indexes, or customer data.
 // Existing deployments continue to apply the versioned sql migrations.
 func InitializeEmpty(db *gorm.DB) error {
@@ -357,6 +360,9 @@ func InitializeEmpty(db *gorm.DB) error {
 		if err := tx.Exec(webhookForwardingSchema).Error; err != nil {
 			return err
 		}
-		return tx.Exec(webhookMessageProjectSchema).Error
+		if err := tx.Exec(webhookMessageProjectSchema).Error; err != nil {
+			return err
+		}
+		return tx.Exec(webhookLegacyTargetsSchema).Error
 	})
 }

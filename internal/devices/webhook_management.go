@@ -172,7 +172,7 @@ func (g *ControlGateway) createHook(c *gin.Context, input hookSettings) {
 		return
 	}
 	key, hash := issueHookKey()
-	hook := deviceHook{ID: uuid.NewString(), OwnerID: platform.User(c).ID,
+	hook := deviceHook{ID: uuid.NewString(), OwnerID: platform.User(c).ID, TargetsComplete: true,
 		Name: name, SecretHash: hash, Enabled: true, DefaultCwd: input.project()}
 	if input.Action != "createUnbound" {
 		hook.DeviceID = &input.DeviceID

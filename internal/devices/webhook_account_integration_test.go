@@ -65,7 +65,7 @@ func subscribeWebhookPeer(t *testing.T, socket *websocket.Conn, device, token st
 	want := "devices-snapshot"
 	if device != "" {
 		request["type"], request["deviceId"], request["platform"], request["name"] = "authenticate", device, "windows", "Desktop"
-		request["capabilities"] = []string{webhookCapability, accountHookCapability}
+		request["capabilities"] = []string{webhookCapability, accountHookCapability, hookAppendAccessCapability}
 		want = "authenticated"
 	}
 	if err := socket.WriteJSON(request); err != nil {
@@ -171,7 +171,8 @@ func TestWebhookAccountRemovedForwardingTarget(t *testing.T) {
 func (f *webhookFixture) computer(owner, device string) *peer {
 	p := &peer{queue: make(chan outputFrame, 32), done: make(chan struct{})}
 	f.gateway.sockets[owner+":"+device] = p
-	f.gateway.sessions[p] = controlSession{kind: "device", owner: owner, device: device, webhooks: true, accountHooks: true}
+	f.gateway.sessions[p] = controlSession{kind: "device", owner: owner, device: device,
+		webhooks: true, accountHooks: true, appendAccess: true}
 	return p
 }
 

@@ -75,7 +75,7 @@ func (g *ControlGateway) sendForward(c *gin.Context, entry inboxEntry, input hoo
 	updates := map[string]any{"forward_started_at": nil}
 	if reply.code == "" {
 		updates["thread_id"], updates["handled"] = reply.data["threadId"], true
-	} else if entry.ForwardDeviceID == nil && reply.rejected {
+	} else if entry.ForwardTracked && entry.ForwardDeviceID == nil && reply.rejected {
 		// Only a definite rejection of the first attempt allows choosing a different PC.
 		updates["forward_device_id"] = nil
 	}
@@ -109,7 +109,10 @@ func (g *ControlGateway) claimForward(c *gin.Context, entry inboxEntry, device s
 	db := func() *gorm.DB {
 		return g.scopedHooks(c).Model(&inboxEntry{}).Where("id = ? AND thread_id IS NULL", entry.ID)
 	}
+	// A legacy writer may still have inserted a message after the migration.
+	// Without a recorded target, only its delivery PC can recover a lost receipt.
 	result := db().Where("forward_device_id IS NOT DISTINCT FROM ?", entry.ForwardDeviceID).
+		Where("((forward_tracked AND forward_device_id IS NULL) OR COALESCE(forward_device_id, device_id) = ?)", device).
 		Where("forward_started_at IS NULL OR forward_started_at < ?", now.Add(-time.Minute)).
 		Updates(map[string]any{"forward_device_id": device, "forward_started_at": now})
 	if result.Error != nil {

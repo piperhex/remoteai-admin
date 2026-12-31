@@ -46,6 +46,10 @@ func acceptsWebhooks(client *peer, message platform.JSON) bool {
 		slices.Contains(normalizeCapabilities(message["capabilities"]), webhookCapability)
 }
 
+func acceptsHookAppendAccess(message platform.JSON) bool {
+	return slices.Contains(normalizeCapabilities(message["capabilities"]), hookAppendAccessCapability)
+}
+
 func touchHook(tx *gorm.DB, hook *deviceHook) error {
 	// Do not act on a routing decision made before a concurrent settings change.
 	result := tx.Model(&deviceHook{}).Where("id = ? AND enabled AND secret_hash = ?", hook.ID, hook.SecretHash).
@@ -93,7 +97,8 @@ func storeHookMessage(tx *gorm.DB, hook *deviceHook, entry *inboxEntry) (bool, e
 
 func (g *ControlGateway) deliverHook(c *gin.Context, hook *deviceHook, device string, call hookCall) {
 	entry := inboxEntry{ID: uuid.NewString(), HookID: hook.ID, DeviceID: device, OwnerID: hook.OwnerID,
-		RequestID: call.RequestID, Source: hook.Name, Title: call.Title, Message: call.Message, Cwd: call.Cwd}
+		RequestID: call.RequestID, Source: hook.Name, Title: call.Title, Message: call.Message,
+		Cwd: call.Cwd, ForwardTracked: true}
 	var created bool
 	err := g.service.deps.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		var err error
@@ -114,11 +119,12 @@ func (g *ControlGateway) deliverHook(c *gin.Context, hook *deviceHook, device st
 	c.JSON(200, receipt)
 }
 
-func (g *ControlGateway) dispatchHook(c *gin.Context, hook *deviceHook, device string, call hookCall) {
-	if err := g.claimHookTarget(c, hook, device, call.RequestID); err != nil {
+func (g *ControlGateway) dispatchHook(c *gin.Context, hook *deviceHook, device string, incoming incomingHook) {
+	if err := g.claimHookTarget(c, hook, device, incoming); err != nil {
 		hookWriteError(c, err)
 		return
 	}
+	call := incoming.hookCall
 	requestID := call.RequestID
 	if requestID != "" {
 		call.RequestID = "hook-" + hook.ID + "-" + requestID
@@ -164,6 +170,8 @@ type hookCommandReply struct {
 
 func (g *ControlGateway) sendHookCommand(c *gin.Context, target commandTarget, call hookCall) hookCommandReply {
 	target.interactive, target.webhooks, target.readOnly = true, true, true
+	// Only the live host can distinguish a steer from an idle turn with a saved permission limit.
+	target.appendAccess = call.Action == "conversation.append"
 	target.accountHooks = call.Action == "project.list" || call.Action == "project.check" ||
 		call.Cwd != "" && call.Action != "conversation.create"
 	data, err := g.requestCommand(c.Request.Context(), target, platform.JSON{"type": "webhook-call", "request": call})

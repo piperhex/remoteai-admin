@@ -496,10 +496,22 @@ Get-FileHash -LiteralPath $archive -Algorithm SHA256
 只有确认缺失且兼容的升级才按版本顺序执行；目录移动不代表需要重新运行已应用的 SQL。
 生产保持 `POSTGRES_DB_SYNCHRONIZE=false`。它不是增量迁移开关，不能升级已有数据库。
 
-Webhook 消息可指定本次转发的项目。已支持收件箱转发的数据库在备份后执行
-`sql/20261229-webhook-message-project.sql`，再更新所有 Go 实例，最后更新桌面和 Web。
-脚本只为 `webhook_messages` 增加 `cwd` 列，历史消息继续沿用原来的默认项目规则。
-回滚 Go 时保留该列，旧版客户端和未传项目的请求仍可使用。
+升级 Webhook 前暂停所有实例的 Webhook 写入，等待在途投递和转发结束，再备份数据库。
+依次补齐 `sql/20261227-webhooks.sql`、`sql/20261228-account-webhooks.sql`、
+`sql/20261228-webhook-targets.sql`、`sql/20261228-webhook-forwarding.sql`、
+`sql/20261229-webhook-message-project.sql` 和 `sql/20261231-webhook-legacy-targets.sql`。
+已有目标表的库也要执行最后一项。全部 Go 实例更新后再恢复流量并更新客户端。
+回滚时保留新增字段，并暂停旧服务无法记录目标的操作，避免新旧实例交替派发同一请求。
+
+从固定电脑版直接升级时，目标迁移会保存已用密钥的原电脑。若此前已允许改绑，当前绑定无法证明
+原电脑。无 `deviceId` 的新建和追加请求仅在目标记录完整、有匹配的请求记录或能确认原电脑时
+执行，否则返回 `409 request_conflict`。先到原电脑核实结果。新请求可显式指定电脑和全新的
+`requestId`，不能指定电脑的调用方可新建独立 Webhook。重试时保持原请求不变。
+历史收件箱消息缺少回执和转发目标时，只允许在原投递电脑恢复回执。已有回执、已锁定的目标
+和默认项目规则保持不变。
+
+追加对话要求目标电脑连接时声明 `webhooks-append-access-v1`。旧主机仍能新建和查询对话。
+直接追加和收件箱转发到已有对话会返回 `503 computer_unavailable`，请更新目标电脑后重试原请求。
 
 设备管理分别切换代理接口与 Codex GUI 模型需要先执行
 `sql/20260924-device-gui-model-selection.sql`，再更新 admin-go、Web/移动端及桌面端。

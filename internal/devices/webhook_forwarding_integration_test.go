@@ -172,14 +172,13 @@ func TestWebhookForwardLocksOnlyUncertainOrActiveRequests(t *testing.T) {
 	assertHookCall(t, two, "conversation.append", "/repo")
 }
 
-func TestWebhookForwardConcurrentClientsAndUnrecognizedReply(t *testing.T) {
-	f := setupWebhookFixture(t)
-	_, path, key := f.unbound()
-	id := f.call(path, key, `{"deviceId":"`+f.device+`","message":"incoming"}`, 200)["messageId"].(string)
-	one := f.relay(f.computer(f.owner, f.device))
-	two := f.computer(f.owner, f.second)
-	forward := `{"action":"forwardTo","id":"` + id + `","deviceId":"` + f.second + `","cwd":"","message":"go"}`
-	other := strings.Replace(forward, f.second, f.device, 1)
+type pendingForward struct {
+	Type, CommandID string
+	Request         hookCall
+}
+
+func (f *webhookFixture) startForward(pc *peer, forward string) (pendingForward, <-chan *httptest.ResponseRecorder) {
+	f.t.Helper()
 	req := httptest.NewRequest(http.MethodPost, AccountHooksPath, strings.NewReader(forward))
 	req.Header.Set("Authorization", "Bearer account")
 	req.Header.Set("Content-Type", "application/json")
@@ -189,15 +188,27 @@ func TestWebhookForwardConcurrentClientsAndUnrecognizedReply(t *testing.T) {
 		f.router.ServeHTTP(w, req)
 		done <- w
 	}()
-	var cmd struct{ Type, CommandID string }
+	var cmd pendingForward
 	select {
-	case frame := <-two.queue:
+	case frame := <-pc.queue:
 		if json.Unmarshal(frame.bytes, &cmd) != nil || cmd.Type != "webhook-call" {
-			t.Fatal("expected the first client to reach the selected PC")
+			f.t.Fatal("expected the first client to reach the selected PC")
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("no command")
+		f.t.Fatal("no command")
 	}
+	return cmd, done
+}
+
+func TestWebhookForwardConcurrentClientsAndUnrecognizedReply(t *testing.T) {
+	f := setupWebhookFixture(t)
+	_, path, key := f.unbound()
+	id := f.call(path, key, `{"deviceId":"`+f.device+`","message":"incoming"}`, 200)["messageId"].(string)
+	one := f.relay(f.computer(f.owner, f.device))
+	two := f.computer(f.owner, f.second)
+	forward := `{"action":"forwardTo","id":"` + id + `","deviceId":"` + f.second + `","cwd":"","message":"go"}`
+	other := strings.Replace(forward, f.second, f.device, 1)
+	cmd, done := f.startForward(two, forward)
 	f.account(other, 409)
 	f.account(forward, 409)
 	err := f.gateway.receive(two, platform.JSON{"type": "switch-result", "commandId": cmd.CommandID,

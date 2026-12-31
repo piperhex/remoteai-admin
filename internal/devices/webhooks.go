@@ -33,6 +33,9 @@ const (
 	maxInbox              = 500
 )
 
+// The original webhook protocol can append without checking a saved permission change.
+const hookAppendAccessCapability = "webhooks-append-access-v1"
+
 type deviceHook struct {
 	ID         string     `json:"id"`
 	OwnerID    string     `json:"-"`
@@ -43,6 +46,9 @@ type deviceHook struct {
 	Enabled    bool       `json:"enabled"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	LastUsedAt *time.Time `json:"lastUsedAt"`
+	// An old fixed key may predate the per-request target journal.
+	LegacyDeviceID  *string `json:"-"`
+	TargetsComplete bool    `json:"-"`
 }
 
 func (deviceHook) TableName() string { return "device_webhooks" }
@@ -61,6 +67,7 @@ type inboxEntry struct {
 	Handled         bool      `json:"handled"`
 	ThreadID        *string   `json:"threadId,omitempty"`
 	ForwardDeviceID *string   `json:"forwardDeviceId,omitempty"`
+	ForwardTracked  bool      `json:"-"`
 }
 
 func (inboxEntry) TableName() string { return "webhook_messages" }
@@ -286,5 +293,5 @@ func (g *ControlGateway) receiveHook(c *gin.Context) {
 		g.deliverHook(c, hook, device, call.hookCall)
 		return
 	}
-	g.dispatchHook(c, hook, device, call.hookCall)
+	g.dispatchHook(c, hook, device, call)
 }

@@ -20,6 +20,7 @@ type controlSession struct {
 	accountAuthSync     bool
 	webhooks            bool
 	accountHooks        bool
+	appendAccess        bool
 }
 type pendingCommand struct {
 	peer     *peer
@@ -36,6 +37,7 @@ type commandTarget struct {
 	readOnly     bool
 	webhooks     bool
 	accountHooks bool
+	appendAccess bool
 }
 
 var errInteractiveHostRequired = errors.New("interactive desktop host required")
@@ -240,7 +242,7 @@ func (g *ControlGateway) authenticateDevice(client *peer, message platform.JSON,
 	before := g.sessions[previous]
 	session := controlSession{owner: owner, device: id, kind: "device", expires: expires,
 		accountAuthSync: hasAccountAuthSync(message), webhooks: acceptsWebhooks(client, message),
-		accountHooks: acceptsAccountHooks(message)}
+		accountHooks: acceptsAccountHooks(message), appendAccess: acceptsHookAppendAccess(message)}
 	g.sessions[client] = session
 	g.sockets[owner+":"+id] = client
 	g.mu.Unlock()
@@ -314,7 +316,9 @@ func (g *ControlGateway) requestCommand(ctx context.Context, target commandTarge
 	commandID := uuid.NewString()
 	g.mu.Lock()
 	client := g.sockets[target.owner+":"+target.id]
-	if target.webhooks && !g.sessions[client].webhooks || target.accountHooks && !g.sessions[client].accountHooks {
+	session := g.sessions[client]
+	if target.webhooks && !session.webhooks || target.accountHooks && !session.accountHooks ||
+		target.appendAccess && !session.appendAccess {
 		g.mu.Unlock()
 		return nil, errInteractiveHostRequired
 	}

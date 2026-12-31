@@ -53,12 +53,18 @@ func setupWebhookFixture(t *testing.T) *webhookFixture {
 		t.Fatal(tx.Error)
 	}
 	t.Cleanup(func() { tx.Rollback() })
+	// Parallel test processes replay DDL on the same disposable tables. Serialize
+	// the fixtures before either takes a weaker lock and tries to upgrade it.
+	if err = tx.Exec("SELECT pg_advisory_xact_lock(hashtext('webhook-test-migrations'))").Error; err != nil {
+		t.Fatal(err)
+	}
 	for _, pair := range [][2]string{
 		{"20261227-webhooks.sql", "053_webhooks.sql"},
 		{"20261228-account-webhooks.sql", "054_account_webhooks.sql"},
 		{"20261228-webhook-targets.sql", "055_webhook_targets.sql"},
 		{"20261228-webhook-forwarding.sql", "056_webhook_forwarding.sql"},
 		{"20261229-webhook-message-project.sql", "057_webhook_message_project.sql"},
+		{"20261231-webhook-legacy-targets.sql", "058_webhook_legacy_targets.sql"},
 	} {
 		upgrade, err := os.ReadFile("../../sql/" + pair[0])
 		if err != nil {
@@ -253,7 +259,7 @@ func TestWebhookV1ComputerRelay(t *testing.T) {
 	g := f.gateway
 	p := &peer{queue: make(chan outputFrame, 8), done: make(chan struct{})}
 	g.sockets[f.owner+":"+f.device] = p
-	g.sessions[p] = controlSession{kind: "device", owner: f.owner, device: f.device, webhooks: true}
+	g.sessions[p] = controlSession{kind: "device", owner: f.owner, device: f.device, webhooks: true, appendAccess: true}
 	created := f.settings(f.device, `{"action":"create","name":"Dot"}`, 201)
 	id, key := created["id"].(string), created["key"].(string)
 	path := "/api/v1/webhooks/" + id

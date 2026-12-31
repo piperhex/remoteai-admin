@@ -77,18 +77,27 @@ func (g *ControlGateway) checkOwnerComputer(c *gin.Context, owner, device string
 
 // A PC journal cannot detect a retry on a different machine. Pin every create/append request
 // before sending it, without holding a database lock during the network round trip.
-func (g *ControlGateway) claimHookTarget(c *gin.Context, hook *deviceHook, device, request string) error {
+func (g *ControlGateway) claimHookTarget(c *gin.Context, hook *deviceHook, device string, call incomingHook) error {
 	db := g.service.deps.DB.WithContext(c.Request.Context())
-	if request == "" {
+	if call.RequestID == "" {
 		return touchHook(db, hook)
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		if err := touchHook(tx, hook); err != nil {
 			return err
 		}
+		// Old servers rejected deviceId and did not record request IDs. An implicit
+		// first claim is safe only on the original PC or with complete history.
+		// A recorded request can always be retried on its recorded PC.
+		allowFirst := call.DeviceID != nil || hook.TargetsComplete ||
+			hook.LegacyDeviceID != nil && *hook.LegacyDeviceID == device
 		result := tx.Exec(`INSERT INTO webhook_request_targets (hook_id, request_id, device_id)
-			VALUES (?, ?, ?) ON CONFLICT (hook_id, request_id) DO UPDATE SET device_id = EXCLUDED.device_id
-			WHERE webhook_request_targets.device_id = EXCLUDED.device_id`, hook.ID, request, device)
+			SELECT ?, ?, ? WHERE ? OR EXISTS (
+				SELECT 1 FROM webhook_request_targets WHERE hook_id = ? AND request_id = ?
+			)
+			ON CONFLICT (hook_id, request_id) DO UPDATE SET device_id = EXCLUDED.device_id
+			WHERE webhook_request_targets.device_id = EXCLUDED.device_id`,
+			hook.ID, call.RequestID, device, allowFirst, hook.ID, call.RequestID)
 		if result.Error != nil {
 			return result.Error
 		}
